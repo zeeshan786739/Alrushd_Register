@@ -902,7 +902,24 @@ body.crm-column-dragging{user-select:none;cursor:grabbing}
     background:var(--crm-surface);border-bottom:1px solid var(--crm-border);
     position:static;top:auto;z-index:auto;
 }
-#crm-leads-page .crm-list-status-group__title{display:flex;align-items:center;gap:12px;min-width:0}
+#crm-leads-page .crm-list-status-group__title{display:flex;align-items:center;gap:12px;min-width:0;cursor:pointer;user-select:none}
+#crm-leads-page .crm-list-status-group__caret{
+    flex:0 0 26px;width:26px;height:26px;padding:0;margin-left:-6px;
+    display:inline-grid;place-items:center;border:0;border-radius:6px;
+    background:transparent;color:var(--crm-text-muted);cursor:pointer;
+    transition:background .12s ease,color .12s ease;
+}
+#crm-leads-page .crm-list-status-group__title:hover .crm-list-status-group__caret{background:var(--crm-surface-sunken);color:var(--crm-text)}
+#crm-leads-page .crm-list-status-group__caret:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+#crm-leads-page .crm-list-status-group__caret svg{transform:rotate(90deg);transition:transform .28s cubic-bezier(.4,0,.2,1)}
+#crm-leads-page .crm-list-status-group.is-folded .crm-list-status-group__caret svg{transform:none}
+#crm-leads-page .crm-list-status-group.is-folding > *{flex-shrink:0}
+#crm-leads-page .crm-list-status-group.is-folded:not(.is-folding) .crm-list-status-group__head{border-bottom:0}
+#crm-leads-page .crm-list-status-group.is-folded:not(.is-folding) > .crm-list-status-group__rows,
+#crm-leads-page .crm-list-status-group.is-folded:not(.is-folding) > .crm-list-status-group__footer{display:none}
+@media (prefers-reduced-motion:reduce){
+    #crm-leads-page .crm-list-status-group__caret svg{transition:none}
+}
 #crm-leads-page .crm-list-status-group__label{
     font-size:22px;font-weight:750;letter-spacing:-.02em;text-transform:none;line-height:1.15;color:var(--crm-text);
 }
