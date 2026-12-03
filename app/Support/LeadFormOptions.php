@@ -13,6 +13,9 @@ final class LeadFormOptions
     /** Filter value meaning "this field is blank", used to find leads that still need tagging. */
     public const FILTER_NOT_SET = '__none__';
 
+    /** Programmes a lead can be tagged with alongside the school years. They are not added to the public forms. */
+    public const PROGRAMME_YEAR_GROUPS = ['Hifz', 'Madrasah'];
+
     /** The intake the team filters by most, offered as a one-click filter on the Leads page. */
     public const FEATURED_ADMISSION_INTAKE = 'Sept 27/28';
 
@@ -65,6 +68,7 @@ final class LeadFormOptions
     /**
      * Year groups from Enrollment Setup, so leads use the same list as the public forms.
      * Falls back to the UK school years for an organization that has not set any up.
+     * The programmes always follow at the end, unless Enrollment Setup already lists them.
      *
      * @return list<string>
      */
@@ -76,10 +80,18 @@ final class LeadFormOptions
             ->values();
 
         if ($configured->isEmpty()) {
-            return array_merge(['Reception'], array_map(fn (int $year) => 'Year '.$year, range(1, 13)));
+            $years = array_merge(['Reception'], array_map(fn (int $year) => 'Year '.$year, range(1, 13)));
+        } else {
+            $years = $configured->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
         }
 
-        return $configured->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+        $existing = array_map(fn (string $year) => mb_strtolower(trim($year)), $years);
+        $programmes = array_filter(
+            self::PROGRAMME_YEAR_GROUPS,
+            fn (string $programme) => ! in_array(mb_strtolower($programme), $existing, true)
+        );
+
+        return array_values(array_merge($years, $programmes));
     }
 
     /** @return list<string> */

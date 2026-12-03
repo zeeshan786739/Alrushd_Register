@@ -1961,8 +1961,96 @@
             }
         }
         if (!inserted) list.appendChild(group);
+        addListGroupCaret(group);
 
         return group.querySelector('[data-crm-list-status-rows]');
+    }
+
+    /** Statuses whose section is folded, remembered in this browser across reloads. */
+    function foldedListGroups() {
+        try {
+            var saved = JSON.parse(localStorage.getItem('crm_leads_folded_groups') || '[]');
+            return Array.isArray(saved) ? saved : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function setListGroupFolded(group, folded) {
+        group.classList.toggle('is-folded', folded);
+        var caret = group.querySelector('[data-crm-list-group-caret]');
+        if (caret) caret.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    }
+
+    /** Slide between the two heights. is-folding keeps the rows on screen until a closing section is shut. */
+    function slideListGroup(group, folded) {
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!group.animate || reduceMotion) {
+            setListGroupFolded(group, folded);
+            return;
+        }
+
+        // Measured before cancelling, so a click mid-slide carries on from where the section is.
+        var from = group.getBoundingClientRect().height;
+        if (group._foldAnimation) group._foldAnimation.cancel();
+        group.classList.remove('is-folding');
+        setListGroupFolded(group, folded);
+        var to = group.getBoundingClientRect().height;
+        group.classList.add('is-folding');
+
+        var animation = group.animate(
+            [{ height: from + 'px' }, { height: to + 'px' }],
+            { duration: 280, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards' }
+        );
+        group._foldAnimation = animation;
+        animation.onfinish = function () {
+            if (group._foldAnimation !== animation) return;
+            group._foldAnimation = null;
+            // Hide the rows before letting go of the final height, so a closed section never flashes open.
+            group.classList.remove('is-folding');
+            animation.cancel();
+        };
+    }
+
+    /** Folding only hides the section with CSS; See more / Show less keep their own state. */
+    function addListGroupCaret(group) {
+        var title = group.querySelector('.crm-list-status-group__title');
+        if (!title || title.querySelector('[data-crm-list-group-caret]')) return;
+
+        var status = group.getAttribute('data-status') || '';
+        var label = title.querySelector('.crm-list-status-group__label');
+        var caret = document.createElement('button');
+        caret.type = 'button';
+        caret.className = 'crm-list-status-group__caret';
+        caret.setAttribute('data-crm-list-group-caret', '');
+        caret.setAttribute('aria-label', 'Show ' + (label ? label.textContent.trim() : status));
+        caret.innerHTML = '<svg viewBox="0 0 12 12" width="18" height="18" aria-hidden="true"><path d="M4 2l5 4-5 4z" fill="currentColor"/></svg>';
+        title.insertBefore(caret, title.firstChild);
+
+        // Filtering by a status asks to see it, so a remembered fold is ignored there.
+        setListGroupFolded(group, !getLeadQueryFilter('lead_status') && foldedListGroups().indexOf(status) !== -1);
+    }
+
+    function initListGroupCarets() {
+        if (!page.classList.contains('crm-list-view')) return;
+
+        page.querySelectorAll('[data-crm-list-status-group]').forEach(addListGroupCaret);
+
+        page.addEventListener('click', function (event) {
+            var title = event.target.closest('.crm-list-status-group__title');
+            var group = title && title.closest('[data-crm-list-status-group]');
+            if (!group) return;
+
+            var status = group.getAttribute('data-status') || '';
+            var folded = !group.classList.contains('is-folded');
+            slideListGroup(group, folded);
+
+            var saved = foldedListGroups().filter(function (item) { return item !== status; });
+            if (folded) saved.push(status);
+            try {
+                localStorage.setItem('crm_leads_folded_groups', JSON.stringify(saved));
+            } catch (e) { /* storage unavailable: the fold lasts until reload */ }
+        });
     }
 
     var listGroupUi = {
@@ -3332,6 +3420,7 @@
     refreshBoardColumnCounts();
     initBoardInfiniteScroll();
     initListGroupSeeMore();
+    initListGroupCarets();
 
     function updateListLoadedSummary(delta) {
         if (!delta) return;

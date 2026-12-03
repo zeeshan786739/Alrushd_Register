@@ -251,7 +251,7 @@
         var groups = state.year_groups;
         return '<div class="cls-panel"><h3 class="cls-panel__title">' + esc(groups.title) + '</h3>' +
             '<p class="cls-panel__hint">Shared with your public admission forms.</p>' +
-            '<div class="cls-note">' + icon('solar:info-circle-linear') + '<span>Year groups are managed in Enrollment Setup, so your forms and leads always use the same list.</span></div>' +
+            '<div class="cls-note">' + icon('solar:info-circle-linear') + '<span>Year groups are managed in Enrollment Setup, so your forms and leads use the same list. Hifz and Madrasah are always available on leads.</span></div>' +
             '<div class="cls-chips">' + groups.options.map(function (option) { return '<span class="cls-chip">' + esc(option) + '</span>'; }).join('') + '</div>' +
             (groups.manage_url ? '<div class="cls-panel__foot"><a class="cls-btn cls-btn--ghost" href="' + esc(groups.manage_url) + '">Manage year groups ' + icon('solar:arrow-right-linear') + '</a></div>' : '') +
         '</div>';
