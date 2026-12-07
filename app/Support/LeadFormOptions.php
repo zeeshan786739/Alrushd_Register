@@ -16,6 +16,9 @@ final class LeadFormOptions
     /** Programmes a lead can be tagged with alongside the school years. They are not added to the public forms. */
     public const PROGRAMME_YEAR_GROUPS = ['Hifz', 'Madrasah'];
 
+    /** School years a lead can always be tagged with, even when Enrollment Setup does not list them. */
+    public const ALWAYS_SCHOOL_YEARS = ['Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6', 'Year 12'];
+
     /** The intake the team filters by most, offered as a one-click filter on the Leads page. */
     public const FEATURED_ADMISSION_INTAKE = 'Sept 27/28';
 
@@ -68,6 +71,7 @@ final class LeadFormOptions
     /**
      * Year groups from Enrollment Setup, so leads use the same list as the public forms.
      * Falls back to the UK school years for an organization that has not set any up.
+     * Year 1-6 and Year 12 are always offered, in year order, unless already listed.
      * The programmes always follow at the end, unless Enrollment Setup already lists them.
      *
      * @return list<string>
@@ -82,7 +86,15 @@ final class LeadFormOptions
         if ($configured->isEmpty()) {
             $years = array_merge(['Reception'], array_map(fn (int $year) => 'Year '.$year, range(1, 13)));
         } else {
-            $years = $configured->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+            $listed = $configured->map(fn (string $year) => mb_strtolower(trim($year)))->all();
+            $years = $configured
+                ->merge(array_filter(
+                    self::ALWAYS_SCHOOL_YEARS,
+                    fn (string $year) => ! in_array(mb_strtolower($year), $listed, true)
+                ))
+                ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+                ->values()
+                ->all();
         }
 
         $existing = array_map(fn (string $year) => mb_strtolower(trim($year)), $years);
