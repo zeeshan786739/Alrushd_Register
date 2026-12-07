@@ -17,7 +17,7 @@ final class LeadFormOptions
     public const PROGRAMME_YEAR_GROUPS = ['Hifz', 'Madrasah'];
 
     /** School years a lead can always be tagged with, even when Enrollment Setup does not list them. */
-    public const ALWAYS_SCHOOL_YEARS = ['Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6', 'Year 12'];
+    public const ALWAYS_SCHOOL_YEARS = ['Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6', 'Year 11', 'Year 12'];
 
     /** The intake the team filters by most, offered as a one-click filter on the Leads page. */
     public const FEATURED_ADMISSION_INTAKE = 'Sept 27/28';
@@ -71,7 +71,7 @@ final class LeadFormOptions
     /**
      * Year groups from Enrollment Setup, so leads use the same list as the public forms.
      * Falls back to the UK school years for an organization that has not set any up.
-     * Year 1-6 and Year 12 are always offered, in year order, unless already listed.
+     * Year 1-6, Year 11 and Year 12 are always offered, in year order, unless already listed.
      * The programmes always follow at the end, unless Enrollment Setup already lists them.
      *
      * @return list<string>
@@ -86,13 +86,14 @@ final class LeadFormOptions
         if ($configured->isEmpty()) {
             $years = array_merge(['Reception'], array_map(fn (int $year) => 'Year '.$year, range(1, 13)));
         } else {
-            $listed = $configured->map(fn (string $year) => mb_strtolower(trim($year)))->all();
+            // Enrollment Setup may spell a year "Year 1", "Year: 1" or "year-1": treat them as the same year.
+            $listed = $configured->map(fn (string $year) => self::yearKey($year))->all();
             $years = $configured
                 ->merge(array_filter(
                     self::ALWAYS_SCHOOL_YEARS,
-                    fn (string $year) => ! in_array(mb_strtolower($year), $listed, true)
+                    fn (string $year) => ! in_array(self::yearKey($year), $listed, true)
                 ))
-                ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+                ->sort(fn (string $a, string $b) => (self::yearRank($a) <=> self::yearRank($b)) ?: strnatcasecmp($a, $b))
                 ->values()
                 ->all();
         }
@@ -104,6 +105,26 @@ final class LeadFormOptions
         );
 
         return array_values(array_merge($years, $programmes));
+    }
+
+    /** "Year: 1", "Year 1" and "year-1" share the key "year:1"; anything else is compared case-insensitively. */
+    private static function yearKey(string $year): string
+    {
+        return preg_match('/^\s*year\W*(\d{1,2})\s*$/iu', $year, $match)
+            ? 'year:'.(int) $match[1]
+            : mb_strtolower(trim($year));
+    }
+
+    /** Sort position: Reception first, then the years by number, then anything else. */
+    private static function yearRank(string $year): int
+    {
+        $key = self::yearKey($year);
+
+        if ($key === 'reception') {
+            return 0;
+        }
+
+        return str_starts_with($key, 'year:') ? (int) substr($key, 5) : 100;
     }
 
     /** @return list<string> */
