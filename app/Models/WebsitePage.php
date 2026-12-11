@@ -10,7 +10,10 @@ use Illuminate\Support\Str;
  * A page of a headless (external) website managed from the CMS.
  *
  * kind = "system": the page is built in the front end's code. The CMS manages its
- *                  SEO overrides and visibility.
+ *                  SEO overrides, visibility and `content`: replacement wording and
+ *                  pictures for the fields the website lists as editable
+ *                  (GET {website}/api/cms/content). A field left out keeps the
+ *                  website's original text.
  * kind = "custom": the page is built entirely from CMS content blocks (a "form"
  *                  block connects any Form Center form) and is rendered by the
  *                  front end's catch-all page renderer.
@@ -44,6 +47,7 @@ class WebsitePage extends Model
             'hidden' => false,
             'seo' => ['title' => '', 'description' => '', 'og_image' => '', 'noindex' => false],
             'blocks' => [],
+            'content' => [],
         ];
     }
 
@@ -64,8 +68,10 @@ class WebsitePage extends Model
 
         $draft = self::normaliseVisibility($draft, $kind);
 
-        // System pages are rendered by code; blocks are only meaningful for custom pages.
+        // System pages are rendered by code; blocks are only meaningful for custom pages,
+        // and editable wording (content) only for system pages.
         $draft['blocks'] = $kind === self::KIND_CUSTOM ? self::normaliseBlocks($input['blocks'] ?? []) : [];
+        $draft['content'] = $kind === self::KIND_SYSTEM ? self::normaliseContent($input['content'] ?? []) : [];
 
         return $draft;
     }
@@ -119,6 +125,48 @@ class WebsitePage extends Model
                 'data' => self::cleanValue($block['data'] ?? [], 0),
             ];
         }
+
+        return $clean;
+    }
+
+    /**
+     * Built-in page wording: field key => text, or a list of items (each item: field key => text).
+     * Only fields that differ from the website's original are sent; empty values are dropped so the
+     * website falls back to its own text.
+     */
+    private static function normaliseContent(mixed $content): array
+    {
+        if (! is_array($content)) {
+            return [];
+        }
+
+        $clean = [];
+        foreach (array_slice($content, 0, 300, true) as $key => $value) {
+            if (! is_string($key) || ! preg_match('/^[a-z][a-z0-9_]{0,63}$/', $key)) {
+                continue;
+            }
+            if (is_string($value)) {
+                if (trim($value) !== '') {
+                    $clean[$key] = Str::limit($value, 20000, '');
+                }
+            } elseif (is_array($value) && array_is_list($value)) {
+                $items = [];
+                foreach (array_slice($value, 0, 60) as $item) {
+                    if (! is_array($item)) {
+                        continue;
+                    }
+                    $row = [];
+                    foreach (array_slice($item, 0, 30, true) as $k => $v) {
+                        if (is_string($k) && preg_match('/^[a-z][a-z0-9_]{0,63}$/', $k) && is_scalar($v)) {
+                            $row[$k] = Str::limit((string) $v, 20000, '');
+                        }
+                    }
+                    $items[] = $row;
+                }
+                $clean[$key] = $items;
+            }
+        }
+        ksort($clean);
 
         return $clean;
     }
@@ -198,6 +246,8 @@ class WebsitePage extends Model
             'hidden' => (bool) ($version['hidden'] ?? false),
             'seo' => $version['seo'] ?? [],
             'blocks' => $version['blocks'] ?? [],
+            // An object even when empty, so the website can always read content[key].
+            'content' => (object) ($version['content'] ?? []),
             'updated_at' => ($page->published_at ?? $page->updated_at)?->toIso8601String(),
         ];
     }

@@ -734,16 +734,24 @@
         const fd = new FormData();
         fd.append('file', file);
         fd.append('field', input.dataset.path);
+        setStatus('Uploading picture…', 'saving');
         fetch(W.routes.upload, { method: 'POST', headers: { 'X-CSRF-TOKEN': W.csrf, 'Accept': 'application/json' }, body: fd })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) {
+            .then(r => r.json().catch(() => ({})).then(res => ({ ok: r.ok, res })))
+            .then(({ ok, res }) => {
+                input.value = '';
+                if (ok && res.success) {
                     setNested(cmsData, input.dataset.path, res.url);
                     renderModule(currentModule);
                     markDirty();
                     schedulePreview();
+                    setStatus('Picture uploaded', 'ok');
+                    return;
                 }
-            });
+                const errors = res.errors || {};
+                const first = Object.values(errors)[0];
+                setStatus((first && first[0]) || res.message || 'The picture could not be uploaded. Please try again.', 'error');
+            })
+            .catch(() => setStatus('The picture could not be uploaded. Please check your connection and try again.', 'error'));
     }
 
     function saveDraft() {
@@ -758,6 +766,8 @@
         });
     }
 
+    const RETURN_KEY = 'wcm:return-module';
+
     function publish() {
         setStatus('Publishing...', 'saving');
         return fetch(W.routes.publish, {
@@ -769,6 +779,8 @@
             setStatus(res.message || 'Published!', 'ok');
             if (EXT.onPublished) EXT.onPublished(extApi(), res);
             refreshPreview();
+            // The reload picks up the new publish state; come back to the same section afterwards.
+            try { sessionStorage.setItem(RETURN_KEY, currentModule); } catch (err) { /* optional */ }
             setTimeout(() => location.reload(), 1200);
         });
     }
@@ -823,7 +835,12 @@
     $('#wcmDiscard')?.addEventListener('click', discard);
     $('#wcmResetSection')?.addEventListener('click', resetSection);
     $('#wcmRefreshPreview')?.addEventListener('click', refreshPreview);
-    $('#wcmSidebarToggle')?.addEventListener('click', () => $('#wcmSidebar')?.classList.toggle('is-collapsed'));
+    // ☰ hides the module list and closes its grid column, so the editor and preview use the space.
+    $('#wcmSidebarToggle')?.addEventListener('click', (e) => {
+        const collapsed = !!$('#wcmSidebar')?.classList.toggle('is-collapsed');
+        document.querySelector('.wcm-layout')?.classList.toggle('is-sidebar-collapsed', collapsed);
+        e.currentTarget.setAttribute('aria-expanded', String(!collapsed));
+    });
 
     $$('.wcm-device').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -834,5 +851,9 @@
         });
     });
 
-    renderModule('dashboard');
+    // After "Publish" reloads the CMS, reopen the section that was open (else start on the dashboard).
+    let returnTo = null;
+    try { returnTo = sessionStorage.getItem(RETURN_KEY); sessionStorage.removeItem(RETURN_KEY); } catch (err) { /* optional */ }
+    if (returnTo && returnTo !== 'dashboard' && document.querySelector(`.wcm-nav-item[data-module="${CSS.escape(returnTo)}"]`)) switchModule(returnTo);
+    else renderModule('dashboard');
 })();

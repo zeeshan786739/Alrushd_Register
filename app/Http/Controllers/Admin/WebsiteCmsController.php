@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Helpers\ImageHelper;
 use App\Http\Controllers\Controller;
 use App\Models\WebsiteCms;
 use App\Models\WebsitePage;
@@ -18,6 +17,7 @@ use App\Support\WebsiteCmsValidator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class WebsiteCmsController extends Controller
@@ -234,23 +234,35 @@ class WebsiteCmsController extends Controller
         return response()->json(['success' => true]);
     }
 
+    /** Picture types browsers can show, by detected content type → file extension stored. */
+    private const WEB_IMAGES = [
+        'image/jpeg' => 'jpg', 'image/pjpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif',
+        'image/webp' => 'webp', 'image/avif' => 'avif', 'image/bmp' => 'bmp', 'image/x-ms-bmp' => 'bmp',
+    ];
+
     public function upload(Request $request): JsonResponse
     {
         // A page's social sharing image is shown by WhatsApp/Facebook/LinkedIn, which
         // reliably support only JPG and PNG.
         $field = (string) $request->input('field');
         $isSharingImage = str_starts_with($field, 'page.seo.og_image') || $field === 'seo.og_image';
+        $allowed = $isSharingImage ? ['image/jpeg', 'image/pjpeg', 'image/png'] : array_keys(self::WEB_IMAGES);
 
         $request->validate([
-            'file' => $isSharingImage ? 'required|file|mimes:jpg,jpeg,png|max:5120' : 'required|image|max:5120',
+            'file' => 'required|file|max:10240|mimetypes:'.implode(',', $allowed),
             'field' => 'required|string|max:100',
         ], [
-            'file.mimes' => 'Please choose a JPG or PNG image.',
-            'file.image' => 'Please choose an image file.',
-            'file.max' => 'That image is larger than 5 MB. Please choose a smaller one.',
+            'file.mimetypes' => $isSharingImage
+                ? 'Please choose a JPG or PNG image.'
+                : $this->unsupportedImageMessage($request->file('file')),
+            'file.max' => 'That image is larger than 10 MB. Please choose a smaller one.',
+            'file.uploaded' => 'That image could not be uploaded. It may be larger than the server allows.',
         ]);
 
-        $path = ImageHelper::uploadImage($request->file('file'));
+        // Name the file from its detected content, never from the name it was uploaded with.
+        $file = $request->file('file');
+        $ext = self::WEB_IMAGES[$file->getMimeType()] ?? 'jpg';
+        $path = $file->storeAs('uploads', Str::uuid().'.'.$ext, 'public');
 
         return response()->json([
             'success' => true,
@@ -258,6 +270,22 @@ class WebsiteCmsController extends Controller
             'path' => $path,
             'field' => $request->input('field'),
         ]);
+    }
+
+    private function unsupportedImageMessage($file): string
+    {
+        $type = $file ? strtolower((string) $file->getMimeType()) : '';
+        if (str_contains($type, 'heic') || str_contains($type, 'heif')) {
+            return 'iPhone HEIC photos can’t be shown in web browsers. Please save it as JPG first (on iPhone: Settings → Camera → Formats → Most Compatible).';
+        }
+        if (str_contains($type, 'tiff')) {
+            return 'TIFF pictures can’t be shown in web browsers. Please save it as JPG or PNG first.';
+        }
+        if (str_contains($type, 'svg')) {
+            return 'SVG files can only be used for the logo. Please choose a JPG, PNG, WebP or AVIF picture.';
+        }
+
+        return 'Please choose a picture: JPG, PNG, WebP, AVIF, GIF or BMP.';
     }
 
     public function restoreVersion(Request $request): JsonResponse
@@ -450,6 +478,9 @@ class WebsiteCmsController extends Controller
             'blocked' => AiAssistantController::blockedReason($config),
             'canManage' => $canManage,
             'settings' => $canManage ? AiAssistantController::settingsPayload($config) : null,
+            'history' => $admin && \Illuminate\Support\Facades\Schema::hasTable('ai_assistant_messages')
+                ? \App\Services\AiAssistant\CmsAssistant::transcript($cms->organization_id, $admin->id)
+                : [],
             'routes' => [
                 'chat' => route('admin.website-cms.ai-assistant.chat'),
                 'undo' => route('admin.website-cms.ai-assistant.undo'),

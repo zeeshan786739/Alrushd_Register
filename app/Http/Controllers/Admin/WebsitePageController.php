@@ -20,13 +20,22 @@ class WebsitePageController extends Controller
 {
     public function __construct(private HeadlessWebsiteService $headless)
     {
-        $this->middleware('permission:view setting')->only(['index']);
-        $this->middleware('permission:edit setting')->except(['index']);
+        $this->middleware('permission:view setting')->only(['index', 'contentSchema']);
+        $this->middleware('permission:edit setting')->except(['index', 'contentSchema']);
     }
 
     public function index(): JsonResponse
     {
         return response()->json(['pages' => $this->list()]);
+    }
+
+    /** The editable wording of the built-in pages, as the connected website describes it. */
+    public function contentSchema(): JsonResponse
+    {
+        OrganizationContext::idOrFail();
+        $result = $this->headless->contentSchema(WebsiteCms::instance());
+
+        return response()->json($result, $result['ok'] ? 200 : 502);
     }
 
     public function store(Request $request): JsonResponse

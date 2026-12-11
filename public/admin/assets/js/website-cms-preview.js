@@ -69,11 +69,14 @@
         },
         footer_menu: {
             heading: '#wcfLine1', description: '#wcfText',
+            apply_text: '#wcfBtn-apply_text', call_text: '#wcfBtn-call_text', whatsapp_text: '#wcfBtn-whatsapp_text',
             group: (item) => byValue('[data-col-title]', item),
             items: (item) => byValue('[data-link-label]', item),
         },
-        contact: { address: '#wccAddress', phone: '#wccPhone', email: '#wccEmail', whatsapp_enabled: '#wccWaSwitch' },
+        contact: { address: '#wccAddress', phone: '#wccPhone', email: '#wccEmail', whatsapp_enabled: '#wccWaSwitch', opening_from: '#wccFrom' },
         social: { '*': (item, field) => document.getElementById(`wcsUrl-${field}`) },
+        // Built-in pages' wording: the website marks each part with its field key and the page path (item).
+        pages: { '*': (item, field) => (ext.openPageContent ? ext.openPageContent(item, field) : null) },
         branding: { short_name: '#wcbShort', company_name: '#wcbName', tagline: '#wcbTagline', copyright: '#wcbCopy', website_logo: '#wcbPick-logo' },
     };
     const ZOOMS = { fit: 'Fit', 0.5: '50%', 0.75: '75%', 1: '100%' };
@@ -249,7 +252,7 @@
         aside.querySelector('[data-act="hide"]').addEventListener('click', () => setOpen(false));
         aside.querySelector('[data-act="close"]').addEventListener('click', () => (state.expanded ? setExpanded(false) : closeOverlay()));
         aside.querySelector('[data-act="expand"]').addEventListener('click', () => setExpanded(!state.expanded));
-        aside.querySelector('[data-act="ask"]')?.addEventListener('click', () => ext.assistant && ext.assistant.open(''));
+        aside.querySelector('[data-act="ask"]')?.addEventListener('click', () => ext.assistant && (ext.assistant.toggle ? ext.assistant.toggle() : ext.assistant.open('')));
         aside.querySelectorAll('[data-click]').forEach((b) => b.addEventListener('click', () => setClickEdit(b.dataset.click === 'edit')));
         aside.querySelector('#wcpvZoom').addEventListener('change', (e) => { state.zoom = e.target.value; store.set('zoom', state.zoom); fit(); renderChrome(); });
         aside.querySelector('[data-act="refresh"]').addEventListener('click', () => load());
@@ -491,7 +494,7 @@
     function askAi(label) {
         if (!ext.assistant) return;
         const l = clean(label, 60).replace(/^([A-Z])(?![A-Z])/, (c) => c.toLowerCase());
-        if (state.expanded) setExpanded(false);
+        // Expanded: the chat opens as a small panel on top of the preview, so it stays expanded.
         ext.assistant.open(l ? `Change the ${l}: ` : '');
     }
 
@@ -510,7 +513,7 @@
             const how = fields[field] || fields['*'];
             let el = null;
             try { el = typeof how === 'function' ? how(item, field) : (how ? document.querySelector(how) : null); } catch (e) { el = null; }
-            if (!el && ++tries < 15) { setTimeout(attempt, 80); return; }
+            if (!el && ++tries < (section === 'pages' ? 60 : 15)) { setTimeout(attempt, 80); return; } // pages may first load their content list
             reveal(el || pane?.querySelector('.wcp-card') || null, pane, switched);
         };
         requestAnimationFrame(attempt);
@@ -531,7 +534,7 @@
             }
         }
         if (typeof el.focus === 'function') el.focus({ preventScroll: true });
-        const ring = el.closest('.wcp-field, .wcf-link, .wcs-row, .wcn-panel, .wcb-upload') || el;
+        const ring = el.closest('.wct-item, .wcp-field, .wcf-link, .wcs-row, .wcn-panel, .wcb-upload') || el;
         ring.classList.remove('wcpv-flash');
         void ring.offsetWidth; // restart the animation
         ring.classList.add('wcpv-flash');
@@ -720,6 +723,7 @@
             state.pathFromSection = false;
             if (path === state.path && state.phase === 'ready') { scheduleUpdate(); return; }
             state.path = path;
+            if (!aside) return; // not started yet: init() loads state.path
             renderPages();
             load();
         },

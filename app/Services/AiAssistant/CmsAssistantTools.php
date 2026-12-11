@@ -25,13 +25,17 @@ class CmsAssistantTools
     public const SECTIONS = [
         'nav_menu' => [
             'label' => 'Navigation menu', 'path' => 'nav_menu', 'permission' => 'edit setting',
-            'purpose' => 'Header links and dropdowns (use the menu tools) and the header button.',
+            'purpose' => 'Header links and dropdowns (use the menu tools) and the header button. Not the name beside the logo (that is branding.short_name).',
             'fields' => ['cta_text' => 'text', 'cta_url' => 'text'],
         ],
         'footer_menu' => [
             'label' => 'Footer', 'path' => 'footer_menu', 'permission' => 'edit setting',
             'purpose' => 'Footer heading ("First line|Second line"), text and link columns (use the menu tools for links).',
             'fields' => ['heading' => 'text', 'description' => 'text'],
+            'shown' => [
+                'heading' => 'Big heading at the top of the footer.',
+                'description' => 'Short paragraph under the logo in the footer.',
+            ],
         ],
         'site_forms' => [
             'label' => 'Website forms', 'path' => 'website.forms', 'permission' => 'edit setting',
@@ -70,10 +74,17 @@ class CmsAssistantTools
         ],
         'branding' => [
             'label' => 'Branding', 'path' => 'branding', 'permission' => 'edit setting',
-            'purpose' => 'School name, short name, tagline, description and copyright line.',
+            'purpose' => 'The school\'s names (short_name is the name next to the logo in the header/navbar and footer), home page headline, description and copyright line.',
             'fields' => [
                 'company_name' => 'text', 'short_name' => 'text', 'tagline' => 'text',
                 'website_description' => 'text', 'copyright' => 'text', 'copyright_auto_year' => 'bool',
+            ],
+            'shown' => [
+                'company_name' => 'Full school name: browser tab and Google titles, link previews, Google business details. NOT the name beside the logo.',
+                'short_name' => 'The name in big letters beside the logo, in the header (navbar) and footer; also ends every browser tab title.',
+                'tagline' => 'The big headline at the top of the home page ("First sentence. Second sentence." shows as two lines).',
+                'website_description' => 'Description in Google results and link previews when a page has none of its own.',
+                'copyright' => 'Copyright line at the very bottom of the footer.',
             ],
         ],
         'theme' => [
@@ -264,7 +275,12 @@ class CmsAssistantTools
             $values['timezones'] = \App\Support\ContactDetails::TIMEZONES;
         }
 
-        return ['section' => $section, 'values' => $values];
+        $out = ['section' => $section, 'values' => $values];
+        if (! empty($def['shown'])) {
+            $out['where_shown'] = $def['shown'];
+        }
+
+        return $out;
     }
 
     public function listPages(): array

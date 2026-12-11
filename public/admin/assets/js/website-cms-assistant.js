@@ -47,7 +47,7 @@
         announcement_style: 'Colour', announcement_starts_at: 'Starts', announcement_ends_at: 'Ends', portal_url: 'Portal link', portal_button_text: 'Portal button',
         whatsapp_enabled: 'WhatsApp', whatsapp_same_as_phone: 'WhatsApp uses phone number', whatsapp_number: 'WhatsApp number', whatsapp_message: 'WhatsApp first message',
         opening_days: 'Open days', opening_from: 'Opens', opening_until: 'Closes', opening_timezone: 'Time zone',
-        whatsapp_use_contact: 'WhatsApp icon uses contact number', company_name: 'School name', short_name: 'Short name',
+        whatsapp_use_contact: 'WhatsApp icon uses contact number', company_name: 'Full school name', short_name: 'Name beside the logo',
         website_description: 'Description', copyright_auto_year: 'Automatic year', meta_title: 'Search title', meta_description: 'Search description',
         meta_keywords: 'Keywords', og_image: 'Sharing image', twitter_card: 'Picture size', canonical_url: 'Website address', google_verification: 'Google verification',
         seo_title: 'Search title', seo_description: 'Search description', seo_noindex: 'Hidden from Google', hidden: 'Hidden',
@@ -129,9 +129,23 @@
         log = drawer.querySelector('#wcaLog');
         drawer.querySelector('#wcaClose').addEventListener('click', close);
         drawer.querySelector('#wcaNew').addEventListener('click', newChat);
-        drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+        // stopPropagation: Esc closes only the chat, not the expanded preview it floats on.
+        drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
         renderFoot();
         renderIntro();
+        renderHistory();
+    }
+
+    /** The saved chat (kept on the server), so a reload doesn't lose the conversation. */
+    function renderHistory() {
+        const history = Array.isArray(A.history) ? A.history : [];
+        history.forEach((m) => {
+            addMessage(m.role === 'user' ? 'user' : 'assistant', m.content || '', m.is_error ? 'is-error' : '', true);
+            if (m.change_set && Array.isArray(m.changes) && m.changes.length) {
+                addChangesCard({ change_set: m.change_set, changes: m.changes }, m.undone);
+            }
+        });
+        scrollDown();
     }
 
     function renderFoot() {
@@ -202,17 +216,18 @@
 
     function newChat() {
         request(A.routes.reset).catch(() => null);
+        A.history = [];
         renderIntro();
         input?.focus();
     }
 
-    function addMessage(role, text, extraClass) {
+    function addMessage(role, text, extraClass, quiet) {
         log.querySelector('.wca-intro')?.remove();
         const el = document.createElement('div');
         el.className = `wca-msg wca-msg--${role} ${extraClass || ''}`;
         el.innerHTML = `<div class="wca-bubble">${esc(text).replace(/\n/g, '<br>')}</div>`;
         log.appendChild(el);
-        scrollDown();
+        if (!quiet) scrollDown();
         return el;
     }
 
@@ -287,9 +302,9 @@
         status.after(badge);
     }
 
-    function addChangesCard(json) {
+    function addChangesCard(json, undone) {
         const card = document.createElement('section');
-        card.className = 'wca-changes';
+        card.className = `wca-changes${undone ? ' is-undone' : ''}`;
         card.setAttribute('aria-label', 'Changes');
         const first = json.changes[0].section;
         card.innerHTML = `
@@ -309,6 +324,11 @@
             if (ext.preview) ext.preview.focus(first);
         });
         const undo = card.querySelector('[data-undo]');
+        if (undone) {
+            undo.disabled = true;
+            undo.innerHTML = `${icon('solar:check-circle-linear')}Undone`;
+            return;
+        }
         undo.addEventListener('click', () => {
             undo.disabled = true;
             request(A.routes.undo, { change_set: json.change_set }).then(({ ok, json: res }) => {
@@ -329,9 +349,22 @@
         if (shellHint === null) return;
         const hint = document.querySelector('.wcm-savebar-hint');
         if (hint) hint.innerHTML = shellHint;
-        document.getElementById('wcmSaveDraft')?.style.removeProperty('display');
+        ['wcmSaveDraft', 'wcmDiscard', 'wcmPublish'].forEach((id) => document.getElementById(id)?.style.removeProperty('display'));
+        document.getElementById('wcaBarSave')?.remove();
         shellHint = null;
     }
+
+    let settingsDirty = false;
+
+    // Settings typed but not saved would be lost by leaving: ask first.
+    window.addEventListener('beforeunload', (e) => { if (settingsDirty && activeModule() === MODULE) { e.preventDefault(); e.returnValue = ''; } });
+    document.addEventListener('click', (e) => {
+        const item = e.target.closest('.wcm-nav-item');
+        if (!item || item.dataset.module === MODULE || !settingsDirty || activeModule() !== MODULE) return;
+        if (window.confirm('Your AI assistant settings aren’t saved yet. Leave without saving?')) { settingsDirty = false; return; }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    }, true);
 
     document.addEventListener('click', (e) => {
         const item = e.target.closest('.wcm-nav-item');
@@ -346,7 +379,12 @@
             settingsFresh = true;
             fetch(A.routes.settings, { headers: { Accept: 'application/json' } })
                 .then((r) => (r.ok ? r.json() : null))
-                .then((fresh) => { if (fresh && activeModule() === MODULE) { A.settings = fresh; renderSettings(api); } })
+                .then((fresh) => {
+                    if (!fresh) return;
+                    A.settings = fresh;
+                    // Redraw only an untouched form: a redraw would wipe a key the admin is typing.
+                    if (activeModule() === MODULE && !api.editorBody.querySelector('.wca-settings.is-edited')) renderSettings(api);
+                })
                 .catch(() => null);
         }
         const s = A.settings;
@@ -357,13 +395,31 @@
         if (desc) { desc.textContent = 'Let your team change the website by asking in plain language. Changes are saved as drafts; only the Publish button publishes.'; desc.hidden = false; }
         if (shellHint === null) shellHint = document.querySelector('.wcm-savebar-hint')?.innerHTML ?? '';
         const hint = document.querySelector('.wcm-savebar-hint');
-        if (hint) hint.textContent = 'AI assistant settings save with their own button — they aren’t part of your website.';
-        document.getElementById('wcmSaveDraft')?.style.setProperty('display', 'none', 'important');
+        if (hint) hint.textContent = 'These settings aren’t part of your website: Save settings keeps them (Publish doesn’t).';
+        // On this screen the bottom bar saves these settings; Discard and Publish belong to the website.
+        ['wcmSaveDraft', 'wcmDiscard', 'wcmPublish'].forEach((id) => document.getElementById(id)?.style.setProperty('display', 'none', 'important'));
+        if (!document.getElementById('wcaBarSave')) {
+            const bar = document.querySelector('.wcm-savebar-actions');
+            if (bar) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.id = 'wcaBarSave';
+                b.className = 'btn btn-primary-600 radius-8 px-24 py-10';
+                b.innerHTML = `${icon('solar:diskette-linear')} Save settings`;
+                b.addEventListener('click', () => {
+                    const save = document.querySelector('#wcaSave');
+                    if (!save) return;
+                    save.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    save.click();
+                });
+                bar.appendChild(b);
+            }
+        }
 
         const known = Object.keys(s.models);
         const custom = s.saved_model && !known.includes(s.saved_model);
         const keyNote = s.has_key
-            ? (s.key_from_env ? `Using the key from the server’s settings file (ends in ${esc(s.key_last4)}). Paste a key here to use your own.` : `A key is saved (ends in ${esc(s.key_last4)}). Leave this empty to keep it.`)
+            ? (s.key_from_env ? 'This key comes from the server’s settings file. Replace it to use your own.' : 'Your saved key is kept as it is unless you replace or remove it.')
             : 'No key yet. Paste the API key from your AI provider.';
         const used = s.limit_type === 'usd'
             ? `$${Number(s.used.usd).toFixed(4)} (${Number(s.used.tokens).toLocaleString('en-GB')} tokens)`
@@ -380,9 +436,14 @@
             <section class="wcp-card wca-card">
                 <h3 class="wca-card-title">Connection</h3>
                 <label class="wca-label" for="wcaKey">API key</label>
-                <div class="wca-key-row">
-                    <input type="password" id="wcaKey" class="wca-field" autocomplete="off" spellcheck="false" placeholder="${s.has_key ? `•••• ${esc(s.key_last4)}` : 'sk-…'}">
-                    ${s.has_key && !s.key_from_env ? '<button type="button" class="wca-btn" id="wcaClearKey">Remove key</button>' : ''}
+                ${s.has_key ? `<div class="wca-key-row" id="wcaKeySaved">
+                    <span class="wca-field wca-key-mask" aria-label="Saved key ending in ${esc(s.key_last4)}">${icon('solar:lock-keyhole-minimalistic-linear')}<span aria-hidden="true">••••••••••••••••</span>${esc(s.key_last4)}</span>
+                    <button type="button" class="wca-btn" id="wcaReplaceKey">Replace key</button>
+                    ${s.key_from_env ? '' : '<button type="button" class="wca-btn" id="wcaClearKey">Remove key</button>'}
+                </div>` : ''}
+                <div class="wca-key-row" id="wcaKeyNew" ${s.has_key ? 'hidden' : ''}>
+                    <input type="password" id="wcaKey" class="wca-field" autocomplete="new-password" spellcheck="false" placeholder="Paste the API key, e.g. sk-…">
+                    ${s.has_key ? '<button type="button" class="wca-btn" id="wcaKeepKey">Keep saved key</button>' : ''}
                 </div>
                 <p class="wcp-hint">${keyNote} It’s stored encrypted and never shown again.</p>
 
@@ -420,17 +481,24 @@
             </section>
 
             <div class="wca-save-row">
+                <span class="wca-unsaved" id="wcaUnsaved" hidden>${icon('solar:danger-circle-linear')}Unsaved changes</span>
                 <span id="wcaSaveMsg" role="status"></span>
                 <button type="button" class="wca-btn wca-btn--primary" id="wcaSave">${icon('solar:diskette-linear')}Save settings</button>
             </div>
         </div>`;
 
         const $ = (id) => api.editorBody.querySelector(id);
+        const form = $('.wca-settings');
+        const markEdited = () => { form.classList.add('is-edited'); $('#wcaUnsaved').hidden = false; settingsDirty = true; };
+        form.addEventListener('input', markEdited);
+        form.addEventListener('change', markEdited);
         const sw = $('#wcaEnabled');
-        sw.addEventListener('click', () => sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true'));
+        sw.addEventListener('click', () => { markEdited(); sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); });
         $('#wcaModel').addEventListener('change', (e) => { $('#wcaCustomModel').hidden = e.target.value !== '__custom'; if (!$('#wcaCustomModel').hidden) $('#wcaCustomModel').focus(); });
         let clearKey = false;
-        $('#wcaClearKey')?.addEventListener('click', (e) => { clearKey = true; e.target.textContent = 'Will be removed when you save'; e.target.disabled = true; });
+        $('#wcaClearKey')?.addEventListener('click', (e) => { markEdited(); clearKey = true; e.target.textContent = 'Will be removed when you save'; e.target.disabled = true; });
+        $('#wcaReplaceKey')?.addEventListener('click', () => { $('#wcaKeySaved').hidden = true; $('#wcaKeyNew').hidden = false; $('#wcaKey').focus(); });
+        $('#wcaKeepKey')?.addEventListener('click', () => { $('#wcaKey').value = ''; $('#wcaKeyNew').hidden = true; $('#wcaKeySaved').hidden = false; });
 
         const values = () => {
             const model = $('#wcaModel').value === '__custom' ? $('#wcaCustomModel').value.trim() : $('#wcaModel').value;
@@ -445,7 +513,16 @@
             request(A.routes.test, values()).then(({ ok, json }) => {
                 const good = ok && json.success;
                 out.className = good ? 'is-ok' : 'is-error';
-                out.textContent = good ? json.message : fail(json);
+                out.textContent = good ? json.message + ' Not saved yet.' : fail(json);
+                if (good) {
+                    const now = document.createElement('button');
+                    now.type = 'button';
+                    now.className = 'wca-btn wca-btn--primary';
+                    now.innerHTML = `${icon('solar:diskette-linear')}Save these settings`;
+                    now.addEventListener('click', () => $('#wcaSave').click());
+                    out.append(' ', now);
+                    $('#wcaSave').classList.add('is-attention');
+                }
             }).catch(() => { out.className = 'is-error'; out.textContent = 'The test couldn’t run. Try again.'; });
         });
 
@@ -461,13 +538,16 @@
                 monthly_limit: limit === '' ? null : Number(limit),
             })).then(({ ok, json }) => {
                 if (!ok) { msg.className = 'is-error'; msg.textContent = fail(json); return; }
+                settingsDirty = false;
                 A.settings = json.settings;
                 A.blocked = json.blocked;
                 if (drawer) { renderFoot(); if (!log.querySelector('.wca-msg')) renderIntro(); }
                 renderSettings(api);
                 const again = api.editorBody.querySelector('#wcaSaveMsg');
                 again.className = 'is-ok';
-                again.textContent = json.message;
+                again.textContent = json.settings.has_key && !json.settings.enabled
+                    ? json.message + ' The assistant is still off: switch on “Turn on the AI assistant” at the top and save again.'
+                    : json.message;
             }).catch(() => { msg.className = 'is-error'; msg.textContent = 'Couldn’t save. Try again.'; });
         });
     }
@@ -475,6 +555,12 @@
     /** For the preview panel: its toolbar "Ask AI" button and the hover chip's "Ask AI". */
     if (A.canUse) {
         ext.assistant = {
+            isOpen() { return !!drawer && drawer.classList.contains('is-open'); },
+            /** The preview toolbar's "Ask AI": open the chat, or close it if it's already open. */
+            toggle() {
+                if (this.isOpen()) close();
+                else this.open('');
+            },
             open(prefill) {
                 if (!drawer) buildDrawer();
                 if (!drawer.classList.contains('is-open')) open();

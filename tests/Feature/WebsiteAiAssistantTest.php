@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Admin\AiAssistantController;
 use App\Models\Admin;
 use App\Models\AiAssistantChange;
 use App\Models\AiAssistantRequest;
@@ -153,6 +154,15 @@ class WebsiteAiAssistantTest extends TestCase
         $this->assertSame(0, AiAssistantChange::count());
     }
 
+    public function test_the_model_is_told_where_each_branding_field_shows(): void
+    {
+        $out = $this->tools($this->editor)->getSection('branding');
+        $this->assertStringContainsString('beside the logo', $out['where_shown']['short_name']);
+        $this->assertStringContainsString('NOT the name beside the logo', $out['where_shown']['company_name']);
+        $this->assertStringContainsString('short_name', $this->tools($this->editor)->listSections()['sections']['branding']);
+        $this->assertStringContainsString('where_shown', CmsAssistant::SYSTEM_PROMPT);
+    }
+
     public function test_a_valid_change_is_saved_as_a_draft_with_old_and_new_values(): void
     {
         $tools = $this->tools($this->editor);
@@ -296,6 +306,20 @@ class WebsiteAiAssistantTest extends TestCase
         $this->postJson(route('admin.website-cms.ai-assistant.settings.save'), ['enabled' => true, 'api_key' => '', 'limit_type' => 'tokens'])->assertOk();
         $this->assertSame('sk-saved-key-5678', AiAssistantConfig::forOrganization($this->school->id)->apiKey);
         $this->get(route('admin.settings.index'))->assertOk()->assertDontSee('sk-saved-key-5678')->assertSee('website-cms-assistant.js', false);
+
+        // The saved key is never sent to a different address (Test or Save) unless it is pasted again.
+        Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => 'OK']]]])]);
+        $this->postJson(route('admin.website-cms.ai-assistant.settings.test'), ['base_url' => 'https://attacker.example/v1'])
+            ->assertOk()->assertJsonPath('success', false)->assertJsonPath('message', AiAssistantController::KEY_FOR_NEW_ADDRESS);
+        $this->postJson(route('admin.website-cms.ai-assistant.settings.save'), ['enabled' => true, 'base_url' => 'https://attacker.example/v1', 'limit_type' => 'tokens'])
+            ->assertStatus(422)->assertJsonValidationErrors('api_key');
+        Http::assertNothingSent();
+        $this->assertSame('https://llm.example.test/v1', AiAssistantConfig::forOrganization($this->school->id)->baseUrl);
+
+        // With the key pasted again, or the same address, it works.
+        $this->postJson(route('admin.website-cms.ai-assistant.settings.test'), ['base_url' => 'https://llm.example.test/v1/'])->assertJsonPath('success', true);
+        $this->postJson(route('admin.website-cms.ai-assistant.settings.save'), ['enabled' => true, 'api_key' => 'sk-new-key-4321', 'base_url' => 'https://other.example/v1', 'limit_type' => 'tokens'])->assertOk();
+        $this->assertSame(['sk-new-key-4321', 'https://other.example/v1'], [AiAssistantConfig::forOrganization($this->school->id)->apiKey, AiAssistantConfig::forOrganization($this->school->id)->baseUrl]);
     }
 
     /* ── end to end ── */
@@ -335,6 +359,39 @@ class WebsiteAiAssistantTest extends TestCase
         $this->assertSame([$this->editor->id, 'footer_menu', 'ok', 390, 70, 3], [$log->admin_id, $log->section, $log->status, $log->tokens_in, $log->tokens_out, $log->rounds]);
         $this->assertGreaterThan(0, $log->cost_usd);
         $this->assertSame($log->id, AiAssistantChange::sole()->request_id);
+    }
+
+    public function test_the_chat_is_saved_survives_a_reload_and_a_new_chat_archives_it(): void
+    {
+        $model = $this->fakeModel([
+            ScriptedAiProvider::tool('update_section', ['section' => 'footer_menu', 'changes' => ['heading' => 'Saved heading']]),
+            ScriptedAiProvider::text('Changed the footer heading.'),
+            new AiProviderException('timeout'),
+            ScriptedAiProvider::text('It says “Saved heading”.'),
+        ]);
+        $chat = fn (string $text) => $this->actingAs($this->editor, 'admin')->postJson(route('admin.website-cms.ai-assistant.chat'), ['message' => $text]);
+
+        $changeSet = $chat('Change the footer heading')->assertOk()->json('change_set');
+        $chat('Are you there?')->assertStatus(502);
+        $this->actingAs($this->editor, 'admin')->postJson(route('admin.website-cms.ai-assistant.undo'), ['change_set' => $changeSet])->assertOk();
+        $chat('What does the footer heading say?')->assertOk();
+
+        // The model got the earlier turn and the Undo note, but not the failed turn.
+        $sent = array_column(array_slice(end($model->calls)['messages'], 1), 'content');
+        $this->assertSame(['Change the footer heading', 'Changed the footer heading.', 'Undone. The previous values are back in your draft.', 'What does the footer heading say?'], $sent);
+
+        // After a reload the drawer gets the whole chat, the change card marked as undone.
+        $history = CmsAssistant::transcript($this->school->id, $this->editor->id);
+        $this->assertSame(['user', 'assistant', 'user', 'assistant', 'assistant', 'user', 'assistant'], array_column($history, 'role'));
+        $this->assertSame($changeSet, $history[1]['change_set']);
+        $this->assertSame('heading', $history[1]['changes'][0]['field']);
+        $this->assertTrue($history[1]['undone']);
+        $this->assertTrue($history[3]['is_error']);
+        $this->assertSame([], CmsAssistant::transcript($this->school->id, $this->developer->id));
+
+        $this->actingAs($this->editor, 'admin')->postJson(route('admin.website-cms.ai-assistant.reset'))->assertOk();
+        $this->assertSame([], CmsAssistant::transcript($this->school->id, $this->editor->id));
+        $this->assertSame(7, \App\Models\AiAssistantMessage::whereNotNull('archived_at')->count());
     }
 
     public function test_a_failing_ai_service_changes_nothing_and_says_so(): void

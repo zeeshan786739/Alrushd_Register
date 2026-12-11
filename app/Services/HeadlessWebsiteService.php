@@ -73,7 +73,7 @@ class HeadlessWebsiteService
                 }
                 $row = WebsitePage::toPublicArray($page, $version);
                 if (! $withBlocks) {
-                    unset($row['blocks']);
+                    unset($row['blocks'], $row['content']);
                 }
 
                 return $row;
@@ -256,6 +256,38 @@ class HeadlessWebsiteService
         $cms->forceFill(['last_revalidated_at' => now(), 'last_revalidate_status' => $status])->save();
 
         return $ok;
+    }
+
+    /**
+     * The wording and pictures each built-in page lets the CMS change, as listed by the website
+     * (GET {site}/api/cms/content): { pages: { "/path": { fields: [...] } } }.
+     *
+     * @return array{ok: bool, pages?: array<string, mixed>, message?: string}
+     */
+    public function contentSchema(WebsiteCms $cms): array
+    {
+        if (! $cms->isHeadless() || ! $cms->api_token || ! $cms->externalBase()) {
+            return ['ok' => false, 'message' => 'Connect your website first (Website Connection).'];
+        }
+
+        try {
+            $response = Http::timeout(10)->withToken((string) $cms->api_token)->acceptJson()
+                ->get($cms->externalBase().'/api/cms/content');
+        } catch (Throwable $e) {
+            Log::warning('Headless content schema failed', ['organization_id' => $cms->organization_id, 'error' => $e->getMessage()]);
+
+            return ['ok' => false, 'message' => 'Your website could not be reached, so its page content can’t be loaded. Try again in a moment.'];
+        }
+
+        if ($response->status() === 404) {
+            return ['ok' => false, 'message' => 'Your website needs updating before its built-in pages can be edited here.'];
+        }
+        $pages = $response->json('pages');
+        if (! $response->successful() || ! is_array($pages)) {
+            return ['ok' => false, 'message' => 'Your website answered with HTTP '.$response->status().' when loading page content.'];
+        }
+
+        return ['ok' => true, 'pages' => $pages];
     }
 
     /**

@@ -3,8 +3,9 @@
 namespace App\Services\AiAssistant;
 
 use App\Models\Admin;
+use App\Models\AiAssistantChange;
+use App\Models\AiAssistantMessage;
 use App\Models\AiAssistantRequest;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -21,6 +22,7 @@ class CmsAssistant
     /** Under 150 words; never changes between requests. */
     public const SYSTEM_PROMPT = 'You are the Website CMS assistant for a school website. You change the website only by calling the tools. '
         .'Never invent sections or fields: use list_sections and get_section to find them. '
+        .'Pick the field by where it shows on the website (where_shown in get_section), not by its name. '
         .'If a request is ambiguous, ask one short question instead of guessing. '
         .'Changes are saved as a draft; you cannot publish. The user publishes with the Publish button. '
         .'After changing something, reply in 1–2 sentences saying what changed. If a tool returns errors or "not allowed", say so briefly. '
@@ -94,6 +96,8 @@ class CmsAssistant
         $this->tools->setRequestId($request->id);
 
         if ($error && ! $changes) {
+            // Keep the question in the chat (so it isn't lost on reload), but out of the model's context.
+            $this->remember($text, \App\Http\Controllers\Admin\AiAssistantController::UNAVAILABLE, null, [], true);
             throw new AiProviderException($error);
         }
         if ($error) {
@@ -104,7 +108,7 @@ class CmsAssistant
                 : 'I couldn’t finish that in a few steps. Could you say it more simply, or one change at a time?';
         }
 
-        $this->remember($text, $reply);
+        $this->remember($text, $reply, $changes ? $changeSet : null, $changes);
 
         return [
             'reply' => $reply,
@@ -138,26 +142,60 @@ class CmsAssistant
         return [$summary, array_values(array_slice($history, -self::KEEP_MESSAGES))];
     }
 
-    private function key(): string
-    {
-        return 'ai-assistant:history:'.$this->config->organizationId.':'.$this->admin->id;
-    }
-
+    /** The current chat as the model sees it: user and assistant text only, failed turns left out. */
     private function history(): array
     {
-        return (array) Cache::get($this->key(), []);
+        return AiAssistantMessage::currentChat($this->config->organizationId, $this->admin->id)
+            ->where('is_error', false)->orderByDesc('id')->limit(20)->get(['role', 'content'])
+            ->reverse()->map(fn ($m) => ['role' => $m->role, 'content' => $m->content])->values()->all();
     }
 
-    private function remember(string $text, string $reply): void
+    private function remember(string $text, string $reply, ?string $changeSet = null, array $changes = [], bool $isError = false): void
     {
-        $history = $this->history();
-        $history[] = ['role' => 'user', 'content' => Str::limit($text, 2000, '')];
-        $history[] = ['role' => 'assistant', 'content' => Str::limit($reply, 1000, '')];
-        Cache::put($this->key(), array_slice($history, -20), now()->addHours(2));
+        $base = ['organization_id' => $this->config->organizationId, 'admin_id' => $this->admin->id, 'is_error' => $isError];
+        AiAssistantMessage::create($base + ['role' => 'user', 'content' => Str::limit($text, 2000, '')]);
+        AiAssistantMessage::create($base + [
+            'role' => 'assistant',
+            'content' => Str::limit($reply, 1000, ''),
+            'change_set' => $changeSet,
+            'changes' => $changes ?: null,
+        ]);
     }
 
+    /** Add one assistant line to the chat (e.g. the result of Undo) so it shows after a reload. */
+    public static function note(int $organizationId, int $adminId, string $text, bool $isError = false): void
+    {
+        AiAssistantMessage::create([
+            'organization_id' => $organizationId, 'admin_id' => $adminId, 'role' => 'assistant',
+            'content' => Str::limit($text, 1000, ''), 'is_error' => $isError,
+        ]);
+    }
+
+    /**
+     * The current chat for the drawer, oldest first, with each change card's Undo state.
+     *
+     * @return list<array{role: string, content: string, is_error: bool, change_set: ?string, changes: ?array, undone: bool}>
+     */
+    public static function transcript(int $organizationId, int $adminId, int $limit = 60): array
+    {
+        $rows = AiAssistantMessage::currentChat($organizationId, $adminId)->orderByDesc('id')->limit($limit)->get()->reverse()->values();
+        $sets = $rows->pluck('change_set')->filter()->unique()->values();
+        $open = $sets->isEmpty() ? collect() : AiAssistantChange::where('organization_id', $organizationId)
+            ->whereIn('change_set', $sets)->whereNull('undone_at')->distinct()->pluck('change_set')->flip();
+
+        return $rows->map(fn (AiAssistantMessage $m) => [
+            'role' => $m->role,
+            'content' => $m->content,
+            'is_error' => $m->is_error,
+            'change_set' => $m->change_set,
+            'changes' => $m->changes,
+            'undone' => $m->change_set !== null && ! $open->has($m->change_set),
+        ])->all();
+    }
+
+    /** "Start a new chat": archive the current one. */
     public static function forget(int $organizationId, int $adminId): void
     {
-        Cache::forget('ai-assistant:history:'.$organizationId.':'.$adminId);
+        AiAssistantMessage::currentChat($organizationId, $adminId)->update(['archived_at' => now()]);
     }
 }

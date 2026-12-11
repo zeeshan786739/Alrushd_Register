@@ -102,10 +102,13 @@ class AiAssistantController extends Controller
             return response()->json(['message' => 'These changes were already undone.'], 422);
         }
 
+        $message = $result['errors']
+            ? 'Some changes couldn’t be undone: '.implode(' ', $result['errors'])
+            : 'Undone. The previous values are back in your draft.';
+        CmsAssistant::note(WebsiteCms::instance()->organization_id, $this->admin()->id, $message, (bool) $result['errors']);
+
         return response()->json($this->withData([
-            'message' => $result['errors']
-                ? 'Some changes couldn’t be undone: '.implode(' ', $result['errors'])
-                : 'Undone. The previous values are back in your draft.',
+            'message' => $message,
             'errors' => $result['errors'],
             'data_keys' => $tools->touchedDataKeys(),
             'pages_changed' => $tools->touchedPages(),
@@ -169,6 +172,20 @@ class AiAssistantController extends Controller
         ];
     }
 
+    public const KEY_FOR_NEW_ADDRESS = 'Paste the API key again to use it with a different base URL. A saved key is only ever sent to the address it was saved with.';
+
+    /**
+     * True when the request would send the saved key (not a newly typed one) to a different base URL.
+     * Without this check, someone could point the base URL at their own server and press Test to read the key.
+     */
+    private function savedKeyToNewAddress(array $data, AiAssistantConfig $config): bool
+    {
+        $typedKey = trim((string) ($data['api_key'] ?? ''));
+        $typedBase = rtrim(trim((string) ($data['base_url'] ?? '')), '/');
+
+        return $typedKey === '' && $config->hasKey() && $typedBase !== '' && strcasecmp($typedBase, $config->baseUrl) !== 0;
+    }
+
     public function saveSettings(Request $request): JsonResponse
     {
         $data = $request->validate($this->settingsRules() + [
@@ -180,6 +197,10 @@ class AiAssistantController extends Controller
             'model.regex' => 'Use the model name exactly as your provider writes it, like gpt-4o-mini.',
             'base_url.url' => 'Enter the full address, like https://api.openai.com/v1',
         ]);
+
+        if (empty($data['clear_key']) && $this->savedKeyToNewAddress($data, $this->config())) {
+            return response()->json(['message' => self::KEY_FOR_NEW_ADDRESS, 'errors' => ['api_key' => [self::KEY_FOR_NEW_ADDRESS]]], 422);
+        }
 
         $setting = AiAssistantSetting::forOrganization(WebsiteCms::instance()->organization_id);
         $setting->fill([
@@ -207,6 +228,9 @@ class AiAssistantController extends Controller
     {
         $data = $request->validate($this->settingsRules());
         $config = $this->config();
+        if ($this->savedKeyToNewAddress($data, $config)) {
+            return response()->json(['success' => false, 'message' => self::KEY_FOR_NEW_ADDRESS]);
+        }
         $provider = new OpenAiCompatibleProvider(
             trim((string) ($data['api_key'] ?? '')) ?: (string) $config->apiKey,
             trim((string) ($data['model'] ?? '')) ?: $config->model,
