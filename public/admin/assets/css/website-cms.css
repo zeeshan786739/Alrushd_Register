@@ -63,11 +63,15 @@
 
 .wcm-layout {
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr) 340px;
+    grid-template-columns: var(--wcm-side-w, 240px) minmax(0, 1fr) 340px;
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    transition: grid-template-columns 0.3s ease;
 }
+
+/* Sidebar hidden with the ☰ button: its column closes too, so the editor takes the space. */
+.wcm-layout.is-sidebar-collapsed { --wcm-side-w: 0px; }
 
 .wcm-sidebar {
     background: #fff;
@@ -76,7 +80,8 @@
     transition: width 0.3s ease;
 }
 
-.wcm-sidebar.is-collapsed { width: 0; overflow: hidden; border: none; }
+.wcm-sidebar.is-collapsed { width: 0; min-width: 0; overflow: hidden; border: none; visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .wcm-layout { transition: none; } }
 
 .wcm-nav { padding: 10px 8px 20px; display: flex; flex-direction: column; gap: 14px; }
 
@@ -533,7 +538,7 @@ body:has(.wcm-app) .dashboard-main-body {
 body:has(.wcm-app) .d-footer { display: none; }
 
 @media (max-width: 1400px) {
-    .wcm-layout { grid-template-columns: 220px minmax(0, 1fr) 300px; }
+    .wcm-layout { grid-template-columns: var(--wcm-side-w, 220px) minmax(0, 1fr) 300px; }
 }
 
 @media (max-width: 1200px) {

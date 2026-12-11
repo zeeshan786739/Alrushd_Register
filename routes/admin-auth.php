@@ -113,6 +113,7 @@ Route::prefix('admin')->name('admin.')
 
         Route::get('pages', [WebsitePageController::class, 'index'])->name('pages.index');
         Route::post('pages', [WebsitePageController::class, 'store'])->name('pages.store');
+        Route::get('pages/content-schema', [WebsitePageController::class, 'contentSchema'])->name('pages.content-schema');
         Route::post('pages/reorder', [WebsitePageController::class, 'reorder'])->name('pages.reorder');
         Route::put('pages/{page}', [WebsitePageController::class, 'update'])->name('pages.update');
         Route::post('pages/{page}/discard', [WebsitePageController::class, 'discard'])->name('pages.discard');

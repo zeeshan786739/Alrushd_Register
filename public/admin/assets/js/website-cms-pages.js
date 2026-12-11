@@ -6,6 +6,9 @@
  *             Google / social previews and a checklist. Edits autosave as a draft (≈1s after
  *             typing stops, and on blur); they go live only with the CMS "Publish" button.
  *   Content – block builder for custom pages ("Edit page content").
+ *   Text    – built-in pages: the wording and pictures the website lists as editable
+ *             (GET pages/content-schema → the website's /api/cms/content). Only changed
+ *             fields are saved, in draft.content; the rest keep the website's original text.
  *
  * Renders inside the CMS editor pane; the CMS shell (menu, live preview, save bar) is untouched
  * apart from the save-bar hint and Discard, which act on the open page while it is open.
@@ -24,7 +27,14 @@
     const LIMITS = { title: 60, description: 160, goodDescription: 50 };
     const AUTOSAVE_MS = 1000;
     const IMAGE_TYPES = ['image/jpeg', 'image/png'];
-    const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+    const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+    /** Why this file can't be used as a picture (null = send it; the server checks the exact type). */
+    const pictureProblem = (file) => {
+        const looksLikePicture = /^image\//.test(file.type) || /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(file.name);
+        if (!looksLikePicture) return 'Please choose a picture: JPG, PNG, WebP, AVIF, GIF or BMP.';
+        if (file.size > IMAGE_MAX_BYTES) return 'That picture is larger than 10 MB. Please choose a smaller one.';
+        return null;
+    };
     const REOPEN_KEY = 'wcp:reopen-page';
 
     let pages = H.pages || [];
@@ -660,7 +670,7 @@
     }
 
     function renderEditor() {
-        if (editing.view === 'content') return renderContent();
+        if (editing.view === 'content') return editing.kind === 'system' ? renderPageText() : renderContent();
         const d = editing.draft;
         const custom = editing.kind === 'custom';
         const s = site();
@@ -704,9 +714,10 @@
                 <p><strong>This page is built from blocks.</strong> Add and arrange text, images, FAQs and forms. <span class="wcp-muted" id="wcpBlockCount"></span></p>
                 <button type="button" class="wcp-btn wcp-btn--primary" id="wcpEditContent">${icon('solar:pen-new-square-linear')}Edit page content</button>
             </div>` : `
-            <div class="wcp-notice">
-                <span class="wcp-tile">${icon('solar:info-circle-linear')}</span>
-                <p><strong>This page's layout and wording come from your website's design.</strong> To change them, contact your developer. Here you can control how the page appears on Google, when shared on social media, and whether search engines can find it.</p>
+            <div class="wcp-notice wcp-notice--content" id="wcpTextNotice">
+                <span class="wcp-tile">${icon('solar:text-field-linear')}</span>
+                <p id="wcpTextNoticeText"><strong>Edit this page's wording and pictures.</strong> The layout stays as designed. <span class="wcp-muted" id="wcpTextCount">Loading…</span></p>
+                <button type="button" class="wcp-btn wcp-btn--primary" id="wcpEditText" disabled>${icon('solar:pen-new-square-linear')}Edit page content</button>
             </div>`}
 
             <nav class="wcp-jump" aria-label="Jump to section">
@@ -1075,6 +1086,11 @@
             if (file) uploadImage(file);
         });
 
+        const text = b.querySelector('#wcpEditText');
+        if (text) {
+            text.addEventListener('click', () => { editing.view = 'content'; renderEditor(); api.editorBody.scrollTop = 0; showInLivePreview(editing.lastSavedPath || '/'); });
+            loadSchema().then(() => updateTextNotice());
+        }
         const content = b.querySelector('#wcpEditContent');
         if (content) content.addEventListener('click', () => { editing.view = 'content'; renderEditor(); api.editorBody.scrollTop = 0; showInLivePreview(editing.lastSavedPath || '/'); });
         const del = b.querySelector('#wcpDelete');
@@ -1213,10 +1229,8 @@
         b.querySelectorAll('[data-bp-upload]').forEach((input) => input.addEventListener('change', () => {
             const file = input.files[0];
             if (!file) return;
-            if (!/^image\//.test(file.type) || file.size > IMAGE_MAX_BYTES) {
-                api.setStatus('Please choose an image up to 5 MB', 'error');
-                return;
-            }
+            const problem = pictureProblem(file);
+            if (problem) { api.setStatus(problem, 'error'); return; }
             const fd = new FormData();
             fd.append('file', file);
             fd.append('field', 'page');
@@ -1250,6 +1264,295 @@
             structural();
         }));
     }
+
+    /* ═══════════════════════════ TEXT (built-in pages' wording) ═══════════════════════════ */
+
+    const schema = { promise: null, pages: null, error: '' };
+
+    /** The website's list of editable fields, per page path. Loaded once per visit. */
+    function loadSchema(force) {
+        if (schema.promise && !force) return schema.promise;
+        schema.error = '';
+        schema.promise = send('GET', `${H.routes.pages}/content-schema`)
+            .then((res) => { schema.pages = res.pages || {}; return schema.pages; })
+            .catch((err) => { schema.pages = null; schema.error = err.message || 'Page content could not be loaded.'; schema.promise = null; return null; });
+        return schema.promise;
+    }
+
+    const fieldsFor = (path) => ((schema.pages || {})[path] || {}).fields || [];
+    const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    function contentOf(d) {
+        if (!d.content || Array.isArray(d.content)) d.content = {};
+        return d.content;
+    }
+
+    /** The value shown for a field: the saved change, else the website's original. */
+    function currentValue(f) {
+        const c = contentOf(editing.draft);
+        if (f.type === 'list') return Array.isArray(c[f.key]) && c[f.key].length ? c[f.key] : clone(f.default || []);
+        return typeof c[f.key] === 'string' && c[f.key].trim() !== '' ? c[f.key] : (f.default || '');
+    }
+
+    /** Store a value only when it differs from the original, so untouched text follows the website. */
+    function storeValue(f, value) {
+        const c = contentOf(editing.draft);
+        const blank = f.type === 'list' ? !value.length : !String(value).trim();
+        if (blank || sameValue(value, f.default)) delete c[f.key];
+        else c[f.key] = value;
+    }
+
+    const isChanged = (f) => Object.prototype.hasOwnProperty.call(contentOf(editing.draft), f.key);
+
+    function updateTextNotice() {
+        const b = api && api.editorBody;
+        const btn = b && b.querySelector('#wcpEditText');
+        if (!btn || !editing) return;
+        const fields = fieldsFor(editing.publishedPath || editing.draft.path);
+        const text = b.querySelector('#wcpTextNoticeText');
+        if (fields.length) {
+            const changed = fields.filter(isChanged).length;
+            btn.disabled = false;
+            b.querySelector('#wcpTextCount').textContent = `${fields.length} parts you can edit${changed ? ` · ${changed} changed` : ''}`;
+        } else {
+            btn.hidden = true;
+            text.innerHTML = schema.error
+                ? `<strong>Page content couldn't be loaded.</strong> ${esc(schema.error)}`
+                : '<strong>This page’s wording comes from your website’s design.</strong> Its text can’t be edited here yet. You can still control how it appears on Google, when shared, and whether search engines find it.';
+        }
+    }
+
+    /** An image value as a URL the CMS can show: built-in names are /images/{name}.jpg on the website. */
+    function imageUrl(value) {
+        const v = String(value || '').trim();
+        if (!v) return '';
+        if (/^(https?:)?\/\//i.test(v)) return v;
+        const base = (site().base || '').replace(/\/$/, '');
+        return base + (v.startsWith('/') ? v : `/images/${v}.jpg`);
+    }
+
+    function inputHtml(type, id, value, attrs) {
+        if (type === 'textarea') {
+            const rows = Math.min(10, Math.max(3, Math.ceil(String(value).length / 70) + String(value).split('\n').length - 1));
+            return `<textarea id="${id}" class="wcp-input wcp-textarea" rows="${rows}" ${attrs}>${esc(value)}</textarea>`;
+        }
+        if (type === 'image') {
+            const url = imageUrl(value);
+            return `<div class="wct-image">
+                <span class="wct-thumb">${url ? `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('is-broken')">` : icon('solar:gallery-linear')}</span>
+                <span class="wct-image-main">
+                    <input type="text" id="${id}" class="wcp-input" value="${esc(value)}" ${attrs} spellcheck="false" autocomplete="off" placeholder="Picture name or https:// link">
+                    <label class="wcp-btn wcp-btn--outline wcp-btn--sm wct-upload">${icon('solar:upload-linear')}Upload picture<input type="file" accept="image/*,.avif,.heic,.heif" class="visually-hidden" data-wct-upload="${id}"></label>
+                </span>
+            </div>`;
+        }
+        return `<input type="${type === 'link' ? 'text' : 'text'}" id="${id}" class="wcp-input" value="${esc(value)}" ${attrs} autocomplete="off" ${type === 'link' ? 'spellcheck="false" placeholder="/page or https://…"' : ''}>`;
+    }
+
+    function leafHtml(f, n) {
+        const id = `wct-${n}`;
+        const value = currentValue(f);
+        return `<div class="wcp-field wct-field ${isChanged(f) ? 'is-changed' : ''}" data-content-key="${esc(f.key)}">
+            <div class="wcp-label-row"><label for="${id}">${esc(f.label)}</label>
+                <span class="wct-state">${isChanged(f) ? `<span class="wct-badge">Changed</span><button type="button" class="wct-reset" data-wct-reset="${esc(f.key)}">Undo change</button>` : ''}</span></div>
+            ${inputHtml(f.type, id, value, `data-wct-key="${esc(f.key)}"`)}
+            ${f.help ? `<p class="wcp-hint">${esc(f.help)}</p>` : ''}
+        </div>`;
+    }
+
+    function listHtml(f, n) {
+        const rows = currentValue(f);
+        const one = f.item_label || 'Item';
+        return `<div class="wcp-field wct-field wct-list ${isChanged(f) ? 'is-changed' : ''}" data-content-key="${esc(f.key)}">
+            <div class="wcp-label-row"><span class="wct-list-title">${esc(f.label)} <span class="wcp-muted">(${rows.length})</span></span>
+                <span class="wct-state">${isChanged(f) ? `<span class="wct-badge">Changed</span><button type="button" class="wct-reset" data-wct-reset="${esc(f.key)}">Undo change</button>` : ''}</span></div>
+            ${f.help ? `<p class="wcp-hint">${esc(f.help)}</p>` : ''}
+            <div class="wct-items">
+            ${rows.map((row, i) => `<div class="wct-item" data-content-key="${esc(f.key)}.${i}">
+                <div class="wct-item-head"><span>${esc(one)} ${i + 1}</span>
+                    <span class="wcp-block-tools">
+                        <button type="button" class="wcp-icon-btn" data-wct-move="${esc(f.key)}" data-index="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(one)} ${i + 1} up">${icon('solar:arrow-up-linear')}</button>
+                        <button type="button" class="wcp-icon-btn" data-wct-move="${esc(f.key)}" data-index="${i}" data-dir="1" ${i === rows.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(one)} ${i + 1} down">${icon('solar:arrow-down-linear')}</button>
+                        <button type="button" class="wcp-icon-btn is-danger" data-wct-remove="${esc(f.key)}" data-index="${i}" ${rows.length < 2 ? 'disabled title="At least one is needed"' : ''} aria-label="Remove ${esc(one)} ${i + 1}">${icon('solar:trash-bin-trash-linear')}</button>
+                    </span></div>
+                <div class="wct-item-fields">
+                ${(f.item || []).map((sub, j) => {
+                    const id = `wct-${n}-${i}-${j}`;
+                    return `<div class="wcp-field ${sub.type === 'textarea' || sub.type === 'image' ? 'wct-wide' : ''}"><label for="${id}">${esc(sub.label)}</label>
+                        ${inputHtml(sub.type, id, row[sub.key] == null ? '' : row[sub.key], `data-wct-key="${esc(f.key)}" data-index="${i}" data-sub="${esc(sub.key)}"`)}
+                        ${sub.help ? `<p class="wcp-hint">${esc(sub.help)}</p>` : ''}</div>`;
+                }).join('')}
+                </div>
+            </div>`).join('')}
+            </div>
+            <button type="button" class="wcp-btn wcp-btn--outline wcp-btn--sm" data-wct-add="${esc(f.key)}">${icon('solar:add-circle-linear')}Add ${esc(one.toLowerCase())}</button>
+        </div>`;
+    }
+
+    function renderPageText() {
+        const d = editing.draft;
+        const name = d.title || 'Page';
+        setModuleHeading(crumbs(name), '');
+        bindCrumbs();
+        const path = editing.publishedPath || d.path;
+
+        if (!schema.pages) {
+            api.editorBody.innerHTML = `<div class="wcp wcp-editor wcp-content">
+                <button type="button" class="wcp-back" id="wcpBackSettings">${icon('solar:arrow-left-linear')}Page settings</button>
+                <p class="wcp-empty-row" id="wctLoading">${schema.error ? esc(schema.error) : 'Loading this page’s content…'}</p>
+                ${schema.error ? '<p style="text-align:center"><button type="button" class="wcp-btn wcp-btn--outline" id="wctRetry">Try again</button></p>' : ''}
+            </div>`;
+            api.editorBody.querySelector('#wcpBackSettings').addEventListener('click', () => { editing.view = 'settings'; renderEditor(); });
+            const retry = api.editorBody.querySelector('#wctRetry');
+            if (retry) retry.addEventListener('click', () => { loadSchema(true).then(() => editing && editing.view === 'content' && renderPageText()); renderPageText(); });
+            if (!schema.error) loadSchema().then(() => { if (editing && editing.view === 'content' && editing.kind === 'system') renderPageText(); });
+            return;
+        }
+
+        const fields = fieldsFor(path);
+        const sections = [];
+        fields.forEach((f) => {
+            let sec = sections.find((x) => x.title === f.section);
+            if (!sec) sections.push(sec = { title: f.section || 'Page', fields: [] });
+            sec.fields.push(f);
+        });
+        const changed = fields.filter(isChanged).length;
+        let n = 0;
+
+        api.editorBody.innerHTML = `<div class="wcp wcp-editor wcp-content wct">
+            <button type="button" class="wcp-back" id="wcpBackSettings">${icon('solar:arrow-left-linear')}Page settings</button>
+            <header class="wcp-head">
+                <div class="wcp-head-main">
+                    <span class="wcp-tile wcp-tile--navy wcp-tile--lg">${icon('solar:text-field-linear')}</span>
+                    <div class="wcp-head-text">
+                        <div class="wcp-head-title"><h1>Page content</h1></div>
+                        <span class="wcp-muted">${esc(name)} · change any wording or picture. Changes save automatically and go live when you publish.</span>
+                    </div>
+                </div>
+                <div class="wcp-head-actions">${changed ? `<button type="button" class="wcp-btn wcp-btn--outline" id="wctResetAll">${icon('solar:restart-linear')}Undo all ${changed} change${changed === 1 ? '' : 's'}</button>` : ''}</div>
+            </header>
+            ${fields.length ? `<nav class="wcp-jump" aria-label="Jump to part of the page">${sections.map((sec, i) => `<a href="#wct-sec-${i}" data-jump="wct-sec-${i}">${esc(sec.title)}</a>`).join('')}</nav>` : ''}
+            <div class="wcp-blocks">
+            ${sections.map((sec, i) => `<section class="wcp-card" id="wct-sec-${i}" aria-labelledby="wct-sec-${i}-h">
+                <h2 id="wct-sec-${i}-h" tabindex="-1">${esc(sec.title)}</h2>
+                ${sec.fields.map((f) => (f.type === 'list' ? listHtml(f, n++) : leafHtml(f, n++))).join('')}
+            </section>`).join('') || '<p class="wcp-empty-row">This page has no editable content yet.</p>'}
+            </div>
+        </div>`;
+        bindPageText(fields);
+        updateSavebar();
+    }
+
+    function bindPageText(fields) {
+        const b = api.editorBody;
+        const byKey = (k) => fields.find((f) => f.key === k);
+        const rerender = () => { const top = b.scrollTop; renderPageText(); b.scrollTop = top; };
+        const refreshState = (f) => {
+            const wrap = b.querySelector(`.wct-field[data-content-key="${CSS.escape(f.key)}"]`);
+            if (!wrap) return;
+            const was = wrap.classList.contains('is-changed');
+            if (was !== isChanged(f)) rerender();
+        };
+
+        b.querySelector('#wcpBackSettings').addEventListener('click', () => { editing.view = 'settings'; renderEditor(); api.editorBody.scrollTop = 0; });
+        b.querySelectorAll('[data-jump]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); jump(a.dataset.jump); }));
+
+        b.querySelectorAll('[data-wct-key]').forEach((el) => {
+            el.addEventListener('input', () => {
+                const f = byKey(el.dataset.wctKey);
+                if (!f) return;
+                if (f.type === 'list') {
+                    const rows = clone(currentValue(f));
+                    rows[+el.dataset.index][el.dataset.sub] = el.value;
+                    storeValue(f, rows);
+                } else {
+                    storeValue(f, el.value);
+                }
+                const thumb = el.closest('.wct-image');
+                if (thumb) {
+                    const url = imageUrl(el.value);
+                    thumb.querySelector('.wct-thumb').innerHTML = url ? `<img src="${esc(url)}" alt="" onerror="this.parentNode.classList.add('is-broken')">` : icon('solar:gallery-linear');
+                    thumb.querySelector('.wct-thumb').classList.remove('is-broken');
+                }
+                scheduleSave();
+            });
+            el.addEventListener('blur', () => {
+                const f = byKey(el.dataset.wctKey);
+                if (f) refreshState(f);
+                if (editing.dirty) flushSave();
+            });
+        });
+
+        b.querySelectorAll('[data-wct-reset]').forEach((x) => x.addEventListener('click', () => {
+            delete contentOf(editing.draft)[x.dataset.wctReset];
+            scheduleSave();
+            rerender();
+        }));
+        const all = b.querySelector('#wctResetAll');
+        if (all) all.addEventListener('click', () => {
+            confirmDialog({ title: 'Undo all changes to this page’s content?', message: 'Every part goes back to your website’s original wording and pictures.', label: 'Undo all', tone: 'warning' })
+                .then((ok) => { if (!ok) return; editing.draft.content = {}; scheduleSave(); rerender(); });
+        });
+
+        const listEdit = (key, fn) => { const f = byKey(key); if (!f) return; const rows = clone(currentValue(f)); fn(rows, f); storeValue(f, rows); scheduleSave(); rerender(); };
+        b.querySelectorAll('[data-wct-add]').forEach((x) => x.addEventListener('click', () => listEdit(x.dataset.wctAdd, (rows, f) => {
+            rows.push(Object.fromEntries((f.item || []).map((sub) => [sub.key, ''])));
+        })));
+        b.querySelectorAll('[data-wct-remove]').forEach((x) => x.addEventListener('click', () => listEdit(x.dataset.wctRemove, (rows) => { rows.splice(+x.dataset.index, 1); })));
+        b.querySelectorAll('[data-wct-move]').forEach((x) => x.addEventListener('click', () => listEdit(x.dataset.wctMove, (rows) => {
+            const i = +x.dataset.index;
+            const j = i + (+x.dataset.dir);
+            [rows[i], rows[j]] = [rows[j], rows[i]];
+        })));
+
+        b.querySelectorAll('[data-wct-upload]').forEach((input) => input.addEventListener('change', () => {
+            const file = input.files[0];
+            input.value = '';
+            if (!file) return;
+            const problem = pictureProblem(file);
+            if (problem) { api.setStatus(problem, 'error'); return; }
+            const target = b.querySelector('#' + input.dataset.wctUpload);
+            const fd = new FormData();
+            fd.append('file', file);
+            fd.append('field', 'page');
+            api.setStatus('Uploading picture…', 'saving');
+            send('POST', W.routes.upload, fd).then((res) => {
+                target.value = res.url;
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+                api.setStatus('Picture uploaded', 'ok');
+                flushSave();
+            }).catch((e) => api.setStatus(e.message, 'error'));
+        }));
+    }
+
+    /**
+     * Click-to-edit from the live preview: open this built-in page's content and return the field
+     * (or list entry) to focus, once it is on screen. Called repeatedly until it returns an element.
+     */
+    ext.openPageContent = (path, field) => {
+        const page = pages.find((p) => p.kind === 'system' && ((p.published_path || p.draft.path) === path));
+        if (!page) return null;
+        if (!schema.pages) { loadSchema(); return null; }
+        if (!editing || editing.id !== page.id) {
+            if (editing && editing.dirty) flushSave();
+            openEditor(page.id);
+        }
+        if (editing.view !== 'content') {
+            editing.view = 'content';
+            renderEditor();
+        }
+        // "key", "key.2" (one list entry) or "key.2.text" (one box inside that entry).
+        const m = /^([a-z][a-z0-9_]*)(?:\.(\d+)(?:\.([a-z][a-z0-9_]*))?)?$/.exec(String(field || ''));
+        if (!m) return null;
+        const wrapKey = m[2] === undefined ? m[1] : `${m[1]}.${m[2]}`;
+        const el = api.editorBody.querySelector(`[data-content-key="${CSS.escape(wrapKey)}"]`);
+        if (!el) return null;
+        if (m[3]) {
+            const sub = el.querySelector(`[data-sub="${CSS.escape(m[3])}"]`);
+            if (sub) return sub;
+        }
+        return el.querySelector('input:not([type=file]), textarea') || el;
+    };
 
     /* ═══════════════════════════ shell integration ═══════════════════════════ */
 
@@ -1339,18 +1642,27 @@
         }
     };
 
-    // After "Publish" reloads the CMS, reopen the page that was being edited.
-    setTimeout(() => {
-        let reopen = null;
-        try {
-            reopen = JSON.parse(sessionStorage.getItem(REOPEN_KEY) || 'null');
-            sessionStorage.removeItem(REOPEN_KEY);
-        } catch (err) { /* optional */ }
-        if (!reopen || !reopen.id || !pages.some((p) => p.id === reopen.id)) return;
-        const nav = document.querySelector('.wcm-nav-item[data-module="pages"]');
-        if (!nav) return;
-        nav.click();
-        openEditor(reopen.id);
-        if (reopen.view === 'content') { editing.view = 'content'; renderEditor(); }
-    }, 0);
+    // After "Publish" reloads the CMS, reopen the page that was being edited (and the same view).
+    let reopen = null;
+    try {
+        reopen = JSON.parse(sessionStorage.getItem(REOPEN_KEY) || 'null');
+        sessionStorage.removeItem(REOPEN_KEY);
+    } catch (err) { /* optional */ }
+    if (reopen && reopen.id) {
+        let tries = 0;
+        const tryReopen = () => {
+            const nav = document.querySelector('.wcm-nav-item[data-module="pages"]');
+            // The page list can arrive a moment after the CMS starts: wait for it (up to ~5 s).
+            if (!nav || !pages.some((p) => p.id === reopen.id)) {
+                if (++tries < 50) setTimeout(tryReopen, 100);
+                return;
+            }
+            if (activeModule() !== 'pages') nav.click();
+            if (!editing || editing.id !== reopen.id) openEditor(reopen.id);
+            if (editing && reopen.view && editing.view !== reopen.view) { editing.view = reopen.view; renderEditor(); }
+        };
+        // Start once the page has loaded, so the preview panel is ready to show the page too.
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(tryReopen, 0));
+        else setTimeout(tryReopen, 0);
+    }
 })();

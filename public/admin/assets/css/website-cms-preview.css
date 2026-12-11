@@ -3,8 +3,8 @@
  * The panel takes the third column of .wcm-layout; its width is --wcpv-w (64px when folded).
  */
 
-.wcm-app.wcpv-on .wcm-layout { grid-template-columns: 240px minmax(0, 1fr) var(--wcpv-w, 600px) !important; }
-@media (max-width: 1400px) { .wcm-app.wcpv-on .wcm-layout { grid-template-columns: 220px minmax(0, 1fr) var(--wcpv-w, 600px) !important; } }
+.wcm-app.wcpv-on .wcm-layout { grid-template-columns: var(--wcm-side-w, 240px) minmax(0, 1fr) var(--wcpv-w, 600px) !important; }
+@media (max-width: 1400px) { .wcm-app.wcpv-on .wcm-layout { grid-template-columns: var(--wcm-side-w, 220px) minmax(0, 1fr) var(--wcpv-w, 600px) !important; } }
 @media (max-width: 1200px) { .wcm-app.wcpv-on .wcm-preview { display: flex !important; } }
 .wcm-app.wcpv-on .wcm-layout.wcpv-narrow { grid-template-columns: minmax(0, 1fr) !important; }
 .wcm-app.wcpv-on .wcm-layout.wcpv-narrow .wcm-preview:not(.is-overlay) { display: none !important; }

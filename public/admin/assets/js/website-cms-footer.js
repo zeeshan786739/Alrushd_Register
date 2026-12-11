@@ -44,6 +44,13 @@
     const save = { timer: null, inflight: null, state: 'idle', dirty: false };
 
     const nid = () => 'f' + (++seq);
+    /** The footer buttons' wording: [key, label, standard text, hint]. Empty = the website's standard text. */
+    const BUTTON_FIELDS = [
+        ['apply_text', 'Main button text', 'Start Your Application', 'Goes where the header button goes (Navigation menu).'],
+        ['call_text', 'Second button text', 'Book a Call', ''],
+        ['call_url', 'Second button goes to', '/contact', 'A page such as /contact, or a full web address.'],
+        ['whatsapp_text', 'WhatsApp button text', 'WhatsApp Channel', 'Shown when WhatsApp is switched on in Contact details.'],
+    ];
     const icon = (name, cls) => `<iconify-icon icon="${name}" class="${cls || ''}" aria-hidden="true"></iconify-icon>`;
     const activeModule = () => (document.querySelector('.wcm-nav-item.is-active') || {}).dataset?.module;
 
@@ -169,7 +176,10 @@
     function snapshot(fm) {
         if (!fm) return null;
         const [a, b] = splitHeading(fm.heading);
-        return JSON.stringify({ heading: joinHeading(a, b), description: String(fm.description || '').trim(), items: normaliseFlat(fm.items) });
+        return JSON.stringify({
+            heading: joinHeading(a, b), description: String(fm.description || '').trim(), items: normaliseFlat(fm.items),
+            buttons: BUTTON_FIELDS.map(([k]) => String(fm[k] || '').trim()),
+        });
     }
 
     const matchesLive = () => { const pub = snapshot(W.publishedFooterMenu); return pub !== null && pub === snapshot(footer()); };
@@ -313,6 +323,18 @@
                 </div>
             </section>
 
+            <section class="wcp-card" aria-labelledby="wcfBtnH">
+                <h2 id="wcfBtnH" class="wcn-h2">Buttons</h2>
+                <p class="wcp-card-desc">The buttons next to the heading. Leave a box empty to keep the website’s standard wording.</p>
+                <div class="wcp-row-2">
+                    ${BUTTON_FIELDS.map(([k, label, ph, hint]) => `<div class="wcp-field">
+                        <label for="wcfBtn-${k}">${esc(label)}</label>
+                        <input type="text" id="wcfBtn-${k}" class="wcp-input" data-footer-btn="${k}" value="${esc(footer()[k] || '')}" placeholder="${esc(ph)}" maxlength="${k.endsWith('_url') ? 300 : 60}" autocomplete="off"${hint ? ` aria-describedby="wcfBtnHint-${k}"` : ''}>
+                        ${hint ? `<p class="wcp-hint" id="wcfBtnHint-${k}">${esc(hint)}</p>` : ''}
+                    </div>`).join('')}
+                </div>
+            </section>
+
             <section class="wcp-card" aria-labelledby="wcfColsH">
                 <div class="wcf-cols-head">
                     <div>
@@ -334,7 +356,7 @@
                         ['solar:share-linear', 'Social media icons', 'From Social media · only the ones switched on', 'social'],
                         ['solar:copyright-linear', 'Copyright line', 'From Branding', 'branding'],
                         ['solar:login-2-linear', 'Student, parent and teacher login links', 'From Announcement & portal', 'website'],
-                        ['solar:cursor-square-linear', '“Start Your Application” button', 'Goes where the header button goes · Navigation menu', 'nav_menu'],
+                        ['solar:cursor-square-linear', 'Where “Start Your Application” goes', 'Goes where the header button goes · Navigation menu', 'nav_menu'],
                     ].map(([ic, t, src, mod]) => `<li>
                         <span class="wcp-tile">${icon(ic)}</span>
                         <span class="wcf-also-text"><strong>${esc(t)}</strong><span>${esc(src)}</span></span>
@@ -446,6 +468,10 @@
                 if (el.value.includes('|')) { const p = el.selectionStart; el.value = el.value.replace(/\|/g, ' '); el.setSelectionRange(p, p); }
                 heading();
             });
+            el.addEventListener('blur', () => { if (save.dirty) flushSave(); });
+        });
+        b.querySelectorAll('[data-footer-btn]').forEach((el) => {
+            el.addEventListener('input', () => { footer()[el.dataset.footerBtn] = el.value; commit(); });
             el.addEventListener('blur', () => { if (save.dirty) flushSave(); });
         });
         const t = b.querySelector('#wcfText');

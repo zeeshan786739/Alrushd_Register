@@ -37,6 +37,41 @@
    the panel's status strip. */
 body.wcpv-panel-open .wca-fab { display: none; }
 
+/* ── compact chat over the expanded preview ──
+   The expanded preview (z-index 1110) covers the side drawer, so while it is open the same chat
+   becomes a small floating panel docked in the preview's bottom-right corner, above its status bar.
+   Same conversation, same Changes cards; it drops back to the side drawer when the preview shrinks. */
+body.wcpv-expanded .wca-drawer {
+    top: auto; left: auto; z-index: 1120;
+    right: calc(5vw + 20px); bottom: calc(5vh + 52px);
+    width: min(380px, calc(90vw - 40px));
+    height: min(600px, calc(90vh - 240px)); min-height: 320px;
+    border: 1px solid var(--wca-border); border-radius: 16px; overflow: hidden;
+    box-shadow: 0 24px 60px rgba(15, 38, 70, .32), 0 4px 14px rgba(15, 38, 70, .14);
+    transform: translateY(14px) scale(.98); opacity: 0; transform-origin: bottom right;
+    transition: transform .2s ease, opacity .2s ease;
+}
+body.wcpv-expanded .wca-drawer.is-open { transform: none; opacity: 1; }
+body.wcpv-expanded .wca-head { padding: 10px 8px 10px 12px; background: var(--wca-navy); border-bottom: 0; }
+body.wcpv-expanded .wca-head-icon { width: 30px; height: 30px; border-radius: 9px; font-size: 17px; background: rgba(255, 255, 255, .1); }
+body.wcpv-expanded .wca-head h2 { font-size: 14.5px; color: #fff; }
+body.wcpv-expanded .wca-head p { font-size: 11.5px; color: rgba(255, 255, 255, .7); }
+body.wcpv-expanded .wca-icon-btn { width: 32px; height: 32px; font-size: 18px; color: rgba(255, 255, 255, .8); }
+body.wcpv-expanded .wca-icon-btn:hover { background: rgba(255, 255, 255, .12); color: #fff; }
+body.wcpv-expanded .wca-icon-btn:focus-visible { outline-color: var(--wca-gold); }
+body.wcpv-expanded .wca-log { padding: 14px; gap: 10px; }
+body.wcpv-expanded .wca-intro p { font-size: 13px; margin-bottom: 10px; }
+body.wcpv-expanded .wca-chip { font-size: 12.5px; padding: 7px 10px; }
+body.wcpv-expanded .wca-bubble { font-size: 13.5px; max-width: 90%; }
+body.wcpv-expanded .wca-foot { padding: 10px; }
+body.wcpv-expanded .wca-foot-note { display: none; }
+@media (prefers-reduced-motion: reduce) { body.wcpv-expanded .wca-drawer { transition: none; } }
+@media (max-width: 640px) {
+    body.wcpv-expanded .wca-drawer { right: calc(5vw + 8px); width: calc(90vw - 16px); height: calc(90vh - 200px); }
+}
+/* The preview toolbar's "Ask AI" shows when the chat is open (it toggles it). */
+body.wca-open .wcpv-ask { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--wcpv-gold, #AE9A66); }
+
 /* ── drawer ── */
 .wca-drawer {
     position: fixed; top: 0; right: 0; bottom: 0; z-index: 1100;
@@ -154,6 +189,10 @@ body.wcpv-panel-open .wca-fab { display: none; }
 .wca-used { margin: 12px 0 0; font-size: 13px; color: var(--wcp-muted); }
 .wca-used.is-over strong, .wca-used.is-over { color: var(--wcp-error); }
 .wca-save-row { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+/* After a passing connection test: the settings still need saving. */
+.wca-btn--primary.is-attention { box-shadow: 0 0 0 4px rgba(20, 50, 86, .22); animation: wca-attention 1.4s ease-out 2; }
+@keyframes wca-attention { 0% { box-shadow: 0 0 0 0 rgba(20, 50, 86, .45); } 100% { box-shadow: 0 0 0 10px rgba(20, 50, 86, 0); } }
+@media (prefers-reduced-motion: reduce) { .wca-btn--primary.is-attention { animation: none; } }
 
 .wca-switch { position: relative; width: 48px; height: 28px; flex: none; border: 0; border-radius: 999px; background: #CBD2DC; cursor: pointer; transition: background-color .18s; }
 .wca-switch span { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .18s; }
@@ -165,3 +204,9 @@ body.wcpv-panel-open .wca-fab { display: none; }
     .wca-key-row, .wca-limit-row { flex-direction: column; align-items: stretch; }
     .wca-limit-row .wca-field:last-child { width: 100%; }
 }
+
+/* Saved API key: shown masked, never the key itself. */
+.wca-key-mask { display: flex; align-items: center; gap: 8px; color: var(--bs-secondary-color, #5b6472); background: var(--bs-tertiary-bg, #f4f5f7); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; cursor: default; }
+.wca-key-mask iconify-icon { font-size: 16px; flex: none; }
+.wca-unsaved { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: #a15c07; font-weight: 600; font-size: 13px; }
+#wcaTestResult .wca-btn { margin-left: 8px; height: 34px; }

@@ -25,7 +25,7 @@
     {{-- Top bar --}}
     <header class="wcm-topbar">
         <div class="wcm-topbar-left">
-            <button type="button" class="wcm-sidebar-toggle" id="wcmSidebarToggle" aria-label="Toggle sidebar">
+            <button type="button" class="wcm-sidebar-toggle" id="wcmSidebarToggle" aria-label="Toggle sidebar" aria-controls="wcmSidebar" aria-expanded="true">
                 <iconify-icon icon="solar:hamburger-menu-linear"></iconify-icon>
             </button>
             <div>
