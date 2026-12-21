@@ -1279,7 +1279,15 @@
         return schema.promise;
     }
 
-    const fieldsFor = (path) => ((schema.pages || {})[path] || {}).fields || [];
+    /**
+     * The page's editable fields. Pictures are fixed in the website's code, so picture fields (and
+     * lists made only of pictures) are never shown, even if an older website still lists them.
+     */
+    const isPictureType = (type) => type === 'image';
+    const fieldsFor = (path) => (((schema.pages || {})[path] || {}).fields || [])
+        .filter((f) => !isPictureType(f.type))
+        .map((f) => (f.type === 'list' ? { ...f, item: (f.item || []).filter((sub) => !isPictureType(sub.type)) } : f))
+        .filter((f) => f.type !== 'list' || f.item.length);
     const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
     function contentOf(d) {
@@ -1322,29 +1330,10 @@
         }
     }
 
-    /** An image value as a URL the CMS can show: built-in names are /images/{name}.jpg on the website. */
-    function imageUrl(value) {
-        const v = String(value || '').trim();
-        if (!v) return '';
-        if (/^(https?:)?\/\//i.test(v)) return v;
-        const base = (site().base || '').replace(/\/$/, '');
-        return base + (v.startsWith('/') ? v : `/images/${v}.jpg`);
-    }
-
     function inputHtml(type, id, value, attrs) {
         if (type === 'textarea') {
             const rows = Math.min(10, Math.max(3, Math.ceil(String(value).length / 70) + String(value).split('\n').length - 1));
             return `<textarea id="${id}" class="wcp-input wcp-textarea" rows="${rows}" ${attrs}>${esc(value)}</textarea>`;
-        }
-        if (type === 'image') {
-            const url = imageUrl(value);
-            return `<div class="wct-image">
-                <span class="wct-thumb">${url ? `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('is-broken')">` : icon('solar:gallery-linear')}</span>
-                <span class="wct-image-main">
-                    <input type="text" id="${id}" class="wcp-input" value="${esc(value)}" ${attrs} spellcheck="false" autocomplete="off" placeholder="Picture name or https:// link">
-                    <label class="wcp-btn wcp-btn--outline wcp-btn--sm wct-upload">${icon('solar:upload-linear')}Upload picture<input type="file" accept="image/*,.avif,.heic,.heif" class="visually-hidden" data-wct-upload="${id}"></label>
-                </span>
-            </div>`;
         }
         return `<input type="${type === 'link' ? 'text' : 'text'}" id="${id}" class="wcp-input" value="${esc(value)}" ${attrs} autocomplete="off" ${type === 'link' ? 'spellcheck="false" placeholder="/page or https://…"' : ''}>`;
     }
@@ -1378,7 +1367,7 @@
                 <div class="wct-item-fields">
                 ${(f.item || []).map((sub, j) => {
                     const id = `wct-${n}-${i}-${j}`;
-                    return `<div class="wcp-field ${sub.type === 'textarea' || sub.type === 'image' ? 'wct-wide' : ''}"><label for="${id}">${esc(sub.label)}</label>
+                    return `<div class="wcp-field ${sub.type === 'textarea' ? 'wct-wide' : ''}"><label for="${id}">${esc(sub.label)}</label>
                         ${inputHtml(sub.type, id, row[sub.key] == null ? '' : row[sub.key], `data-wct-key="${esc(f.key)}" data-index="${i}" data-sub="${esc(sub.key)}"`)}
                         ${sub.help ? `<p class="wcp-hint">${esc(sub.help)}</p>` : ''}</div>`;
                 }).join('')}
@@ -1426,7 +1415,7 @@
                     <span class="wcp-tile wcp-tile--navy wcp-tile--lg">${icon('solar:text-field-linear')}</span>
                     <div class="wcp-head-text">
                         <div class="wcp-head-title"><h1>Page content</h1></div>
-                        <span class="wcp-muted">${esc(name)} · change any wording or picture. Changes save automatically and go live when you publish.</span>
+                        <span class="wcp-muted">${esc(name)} · change any wording. Pictures are part of your website’s design and can’t be changed here. Changes save automatically and go live when you publish.</span>
                     </div>
                 </div>
                 <div class="wcp-head-actions">${changed ? `<button type="button" class="wcp-btn wcp-btn--outline" id="wctResetAll">${icon('solar:restart-linear')}Undo all ${changed} change${changed === 1 ? '' : 's'}</button>` : ''}</div>
@@ -1468,12 +1457,6 @@
                 } else {
                     storeValue(f, el.value);
                 }
-                const thumb = el.closest('.wct-image');
-                if (thumb) {
-                    const url = imageUrl(el.value);
-                    thumb.querySelector('.wct-thumb').innerHTML = url ? `<img src="${esc(url)}" alt="" onerror="this.parentNode.classList.add('is-broken')">` : icon('solar:gallery-linear');
-                    thumb.querySelector('.wct-thumb').classList.remove('is-broken');
-                }
                 scheduleSave();
             });
             el.addEventListener('blur', () => {
@@ -1490,7 +1473,7 @@
         }));
         const all = b.querySelector('#wctResetAll');
         if (all) all.addEventListener('click', () => {
-            confirmDialog({ title: 'Undo all changes to this page’s content?', message: 'Every part goes back to your website’s original wording and pictures.', label: 'Undo all', tone: 'warning' })
+            confirmDialog({ title: 'Undo all changes to this page’s content?', message: 'Every part goes back to your website’s original wording.', label: 'Undo all', tone: 'warning' })
                 .then((ok) => { if (!ok) return; editing.draft.content = {}; scheduleSave(); rerender(); });
         });
 
@@ -1504,25 +1487,6 @@
             const j = i + (+x.dataset.dir);
             [rows[i], rows[j]] = [rows[j], rows[i]];
         })));
-
-        b.querySelectorAll('[data-wct-upload]').forEach((input) => input.addEventListener('change', () => {
-            const file = input.files[0];
-            input.value = '';
-            if (!file) return;
-            const problem = pictureProblem(file);
-            if (problem) { api.setStatus(problem, 'error'); return; }
-            const target = b.querySelector('#' + input.dataset.wctUpload);
-            const fd = new FormData();
-            fd.append('file', file);
-            fd.append('field', 'page');
-            api.setStatus('Uploading picture…', 'saving');
-            send('POST', W.routes.upload, fd).then((res) => {
-                target.value = res.url;
-                target.dispatchEvent(new Event('input', { bubbles: true }));
-                api.setStatus('Picture uploaded', 'ok');
-                flushSave();
-            }).catch((e) => api.setStatus(e.message, 'error'));
-        }));
     }
 
     /**
