@@ -5,6 +5,7 @@ use App\Http\Controllers\Platform\DemoRequestController;
 use App\Http\Controllers\Platform\ImpersonationController;
 use App\Http\Controllers\Platform\PlanController;
 use App\Http\Controllers\Platform\SchoolController;
+use App\Http\Controllers\Platform\SecurityController;
 use App\Http\Controllers\Platform\SettingController;
 use App\Http\Controllers\Platform\SubscriptionController;
 use App\Http\Controllers\Platform\TrialSignupRequestController;
@@ -70,6 +71,10 @@ Route::prefix('superadmin')->name('platform.')
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
         Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
         Route::post('settings/test-mail', [SettingController::class, 'testMail'])->name('settings.test-mail');
+
+        // The owner's own password
+        Route::get('security', [SecurityController::class, 'edit'])->name('security.edit');
+        Route::put('security', [SecurityController::class, 'update'])->middleware('throttle:6,1')->name('security.update');
     });
 
 // Leave impersonation — executed while logged in as the tenant admin.

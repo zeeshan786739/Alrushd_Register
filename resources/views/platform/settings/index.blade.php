@@ -27,14 +27,25 @@
 
 @if($sendGridReady)
 <div class="alert alert-info radius-8 mb-24">
-    <strong>Email delivery:</strong> Demo/trial emails use SendGrid first, then fall back to Laravel SMTP
-    (<code>{{ config('mail.mailers.smtp.host') }}:{{ config('mail.mailers.smtp.port') }}</code>, from <code>{{ $mailFrom }}</code>).
-    If messages are not arriving, paste a <em>valid</em> SendGrid API key below and use <em>Send test email</em>.
+    <strong>Email delivery:</strong> platform emails are sent with SendGrid from <code>{{ $mailFrom }}</code>
+    @if($mailDelivers)
+        and fall back to Laravel mail (<code>{{ config('mail.default') }}</code>, <code>{{ config('mail.mailers.smtp.host') }}:{{ config('mail.mailers.smtp.port') }}</code>) if SendGrid fails.
+    @else
+        (there is no fallback: <code>MAIL_MAILER={{ config('mail.default') }}</code> only writes to the log).
+    @endif
+    If messages are not arriving, use <em>Send test email</em> below to see the error.
+</div>
+@elseif(! $mailDelivers)
+<div class="alert alert-danger radius-8 mb-24">
+    <strong>Platform emails are not being sent.</strong> No SendGrid key is saved and <code>MAIL_MAILER={{ config('mail.default') }}</code>
+    only writes emails to the log file. Demo and trial emails, owner alerts and password reset links will not arrive.
+    Add a SendGrid API key below.
 </div>
 @else
 <div class="alert alert-warning radius-8 mb-24">
-    <strong>SendGrid not set.</strong> Add an API key below, or ensure Laravel SMTP in <code>.env</code> can deliver mail
-    (current host <code>{{ config('mail.mailers.smtp.host') }}:{{ config('mail.mailers.smtp.port') }}</code>).
+    <strong>SendGrid not set.</strong> Emails go through Laravel mail (<code>{{ config('mail.default') }}</code>,
+    host <code>{{ config('mail.mailers.smtp.host') }}:{{ config('mail.mailers.smtp.port') }}</code>).
+    Add an API key below, or make sure those SMTP settings in <code>.env</code> can deliver mail.
 </div>
 @endif
 
@@ -95,20 +106,27 @@
                 <div class="card-header bg-base py-16 px-24 d-flex align-items-center justify-content-between">
                     <h6 class="text-lg fw-semibold mb-0">Transactional Email (SendGrid)</h6>
                     <span class="badge platform-badge {{ $mailConfigured ? 'bg-success-focus text-success-main' : 'bg-warning-focus text-warning-main' }}">
-                        {{ $mailConfigured ? 'Ready · '.$mailProvider : 'Not configured' }}
+                        {{ $mailConfigured ? 'Ready · '.$mailProvider : 'Not sending' }}
                     </span>
                 </div>
                 <div class="card-body p-24">
                     <p class="text-secondary-light text-sm mb-20">
-                        Used for demo and free-trial confirmation emails, owner notifications, and access-granted messages.
-                        If SendGrid fails, mail automatically falls back to Laravel SMTP.
+                        Used for demo and free-trial confirmation emails, owner notifications, access-granted messages
+                        and your own password reset links. Schools send their emails with their own Mailbox settings, not these.
                     </p>
                     <div class="row g-3">
                         <div class="col-lg-6">
                             <label class="form-label">SendGrid API key</label>
                             <input type="password" name="sendgrid_api_key" class="form-control"
-                                   placeholder="{{ !empty($settings['sendgrid_api_key']) || config('sendgrid.api_key') ? '•••••••• (leave blank to keep / use env)' : 'SG.…' }}"
-                                   value="">
+                                   placeholder="{{ $sendGridKeyHint ? '•••••••• (leave blank to keep / use env)' : 'SG.…' }}"
+                                   value="" autocomplete="off" spellcheck="false">
+                            <span class="text-secondary-light text-xs">
+                                @if($sendGridKeyHint)
+                                    Key in use ends in <code>…{{ $sendGridKeyHint }}</code>. Paste a new one only to replace it.
+                                @else
+                                    No key saved yet. Create one in SendGrid → Settings → API Keys (Mail Send access).
+                                @endif
+                            </span>
                         </div>
                         <div class="col-lg-6">
                             <label class="form-label">Owner notification email</label>
