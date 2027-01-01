@@ -109,6 +109,12 @@
                             </div>
                             <ul class="to-top-list">
                                 <li>
+                                    <a class="dropdown-item text-black px-0 py-8 hover-bg-transparent hover-text-primary d-flex align-items-center gap-3"
+                                       href="{{ route('platform.security.edit') }}">
+                                        <iconify-icon icon="solar:lock-password-linear" class="icon text-xl"></iconify-icon> Change password
+                                    </a>
+                                </li>
+                                <li>
                                     <a class="dropdown-item text-black px-0 py-8 hover-bg-transparent hover-text-danger d-flex align-items-center gap-3"
                                        href="{{ route('admin.logout') }}">
                                         <iconify-icon icon="lucide:power" class="icon text-xl"></iconify-icon> Log Out

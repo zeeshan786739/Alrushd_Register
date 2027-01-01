@@ -69,4 +69,12 @@
         </a>
     </li>
 
+    <li>
+        <a href="{{ route('platform.security.edit') }}"
+           class="{{ request()->routeIs('platform.security.*') ? 'active-page' : '' }}" title="Password &amp; Security">
+            <iconify-icon icon="solar:lock-password-linear" class="menu-icon" aria-hidden="true"></iconify-icon>
+            <span>Password &amp; Security</span>
+        </a>
+    </li>
+
 </ul>

@@ -20,21 +20,30 @@ class SettingController extends Controller
             'sendGridReady' => $mail->sendGridReady(),
             'mailProvider' => $mail->providerLabel(),
             'mailFrom' => $mail->fromEmail(),
+            'mailDelivers' => $mail->laravelMailDelivers(),
+            'sendGridKeyHint' => $mail->apiKeyHint(),
         ]);
     }
 
     public function update(Request $request)
     {
+        // A key pasted with a space or line break around it would be refused by SendGrid.
+        if (is_string($request->input('sendgrid_api_key'))) {
+            $request->merge(['sendgrid_api_key' => trim($request->input('sendgrid_api_key'))]);
+        }
+
         $data = $request->validate([
             'platform_name' => ['nullable', 'string', 'max:255'],
             'support_email' => ['nullable', 'email', 'max:255'],
             'stripe_key' => ['nullable', 'string', 'max:255'],
             'stripe_secret' => ['nullable', 'string', 'max:255'],
             'stripe_webhook_secret' => ['nullable', 'string', 'max:255'],
-            'sendgrid_api_key' => ['nullable', 'string', 'max:255'],
+            'sendgrid_api_key' => ['nullable', 'string', 'max:255', 'regex:/^SG\.[A-Za-z0-9._-]+$/'],
             'mail_from_email' => ['nullable', 'email', 'max:255'],
             'mail_from_name' => ['nullable', 'string', 'max:255'],
             'notify_email' => ['nullable', 'email', 'max:255'],
+        ], [
+            'sendgrid_api_key.regex' => 'That doesn’t look like a SendGrid API key. It starts with “SG.” — copy it again from SendGrid → Settings → API Keys.',
         ]);
 
         foreach ($data as $key => $value) {

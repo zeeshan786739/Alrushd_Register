@@ -20,8 +20,12 @@ class DashboardController extends Controller
 
         $currentSubscriptions = SaasSubscription::current()->with('plan')->get();
 
-        $mrr = $currentSubscriptions
-            ->filter(fn ($sub) => $sub->plan && $sub->status->value !== 'complimentary')
+        // Only subscriptions that are billed count as revenue: a free trial or a complimentary plan
+        // pays nothing, even when its plan has a price.
+        $billed = $currentSubscriptions->filter(fn ($sub) => in_array($sub->status->value, ['active', 'past_due'], true));
+
+        $mrr = $billed
+            ->filter(fn ($sub) => $sub->plan)
             ->sum(function ($sub) {
                 $price = (float) $sub->plan->price;
 
@@ -37,7 +41,7 @@ class DashboardController extends Controller
             'trialSchools' => $trialSchools,
             'suspendedSchools' => $suspendedSchools,
             'mrr' => $mrr,
-            'paidSubscriptions' => $currentSubscriptions->filter(fn ($sub) => $sub->status->value !== 'complimentary')->count(),
+            'paidSubscriptions' => $billed->count(),
             'openDemoRequests' => $openDemoRequests,
             'pendingTrialRequests' => $pendingTrialRequests,
             'recentSchools' => Organization::with('currentSubscription.plan')->latest()->take(6)->get(),

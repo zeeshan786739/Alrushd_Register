@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\Admin;
 use App\Services\AdminAccessLinkMailer;
+use App\Services\Platform\PlatformMailService;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,10 +33,15 @@ class AdminPasswordController extends Controller
         if ($admin) {
             try {
                 $token = Password::broker('admins')->createToken($admin);
-                $mailer->sendPasswordReset($admin, route('admin.password.reset', [
-                    'token' => $token,
-                    'email' => $admin->email,
-                ]));
+                $url = route('admin.password.reset', ['token' => $token, 'email' => $admin->email]);
+
+                // The platform owner belongs to no school, so there is no school mailbox to send
+                // from: their link goes out with the platform's own email settings instead.
+                if ($admin->isPlatformAdmin() && ! $admin->organization_id) {
+                    $this->sendPlatformReset($admin, $url);
+                } else {
+                    $mailer->sendPasswordReset($admin, $url);
+                }
             } catch (\Throwable $exception) {
                 Log::warning('Admin password reset delivery failed', [
                     'admin_id' => $admin->id,
@@ -45,6 +51,25 @@ class AdminPasswordController extends Controller
         }
 
         return back()->with('status', 'If an admin account exists for that email, a password reset link has been sent.');
+    }
+
+    private function sendPlatformReset(Admin $admin, string $url): void
+    {
+        $mail = app(PlatformMailService::class);
+        $result = $mail->sendView(
+            $admin->email,
+            'Reset your '.$mail->platformName().' password',
+            'emails.platform.password-reset',
+            [
+                'name' => $admin->name,
+                'resetUrl' => $url,
+                'minutes' => (int) config('auth.passwords.admins.expire', 60),
+            ]
+        );
+
+        if (! $result->accepted) {
+            throw new \RuntimeException($result->error ?: 'Platform mail was not accepted.');
+        }
     }
 
     public function reset(Request $request, string $token): View

@@ -56,11 +56,27 @@ class PlatformMailService
         return PlatformSetting::get('platform_name', config('saas.name')) ?: 'Enrolliq';
     }
 
+    /** True when platform emails actually reach people (SendGrid, or a Laravel mailer that sends). */
     public function isConfigured(): bool
     {
-        return $this->sendGrid->isConfigured($this->apiKey())
-            || filled(config('mail.mailers.smtp.host'))
-            || in_array(config('mail.default'), ['smtp', 'sendmail', 'mailgun', 'ses', 'postmark', 'resend', 'log', 'array'], true);
+        return $this->sendGridReady() || $this->laravelMailDelivers();
+    }
+
+    /**
+     * The "log" and "array" mailers only write mail to the log or memory: nothing is delivered.
+     * (The SMTP host always has a default, so it says nothing about whether SMTP works.)
+     */
+    public function laravelMailDelivers(): bool
+    {
+        return ! in_array(config('mail.default'), ['log', 'array'], true);
+    }
+
+    /** Last 4 characters of the saved SendGrid key, to show which key is in use (never the key). */
+    public function apiKeyHint(): ?string
+    {
+        $key = (string) $this->apiKey();
+
+        return strlen($key) > 8 ? substr($key, -4) : null;
     }
 
     public function sendGridReady(): bool
@@ -71,7 +87,7 @@ class PlatformMailService
     public function providerLabel(): string
     {
         if ($this->sendGridReady()) {
-            return 'sendgrid (+ smtp fallback)';
+            return $this->laravelMailDelivers() ? 'sendgrid (+ smtp fallback)' : 'sendgrid';
         }
 
         return 'laravel ('.config('mail.default').')';
